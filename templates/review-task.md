@@ -1,6 +1,7 @@
 ---
 schema_version: 1
 document_type: task
+project_id: "{{project_id}}"
 task_id: "{{task_id}}"
 parent_task_id: "{{parent_task_id}}"
 revision: 1
