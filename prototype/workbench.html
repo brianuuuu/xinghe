@@ -7,12 +7,12 @@
 <title>星河 · 工作台</title>
 <script>
   (function () {
-    var mode = localStorage.getItem("xinghe-theme-mode") || "system";
-    var resolved = mode === "system"
-      ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
-      : mode;
-    document.documentElement.setAttribute("data-theme", resolved);
-    document.documentElement.setAttribute("data-theme-mode", mode);
+    var mode = "system";
+    try { mode = localStorage.getItem("xinghe-theme-mode") || mode; } catch (_) {}
+    if (!["system", "light", "dark"].includes(mode)) mode = "system";
+    document.documentElement.dataset.themeMode = mode;
+    document.documentElement.dataset.theme = mode === "system"
+      ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : mode;
   })();
 </script>
 <style>
@@ -80,15 +80,15 @@
     --diff-add-bg: rgba(16, 152, 104, 0.18);
     --diff-add-fg: #98c379;
     --diff-del-bg: rgba(154, 53, 61, 0.28);
-    --diff-del-fg: #e06c75;
+    --diff-del-fg: #e5767f;
 
     --bubble-me-bg: #2c313c;
     --avatar-bg: #323842;
     --avatar-fg: #d7dae0;
-    --avatar-me-bg: #4d78cc;
-    --avatar-me-fg: #f8fafd;
+    --avatar-me-bg: #426dc2;
+    --avatar-me-fg: #ffffff;
     --ico-bg: rgba(171, 178, 191, 0.1);
-    --ico-fg: #959eae;
+    --ico-fg: #a0a9b8;
 
     --link-stroke: rgba(171, 178, 191, 0.36);
     --scroll-thumb: rgba(90, 99, 117, 0.45);
@@ -220,7 +220,10 @@
     font-size: 13px;
     color: var(--text-bright);
     margin-right: 2px;
+    padding: 2px 4px;
+    border-radius: var(--r-sm);
   }
+  .logo:hover { background: var(--bg-hover); }
   .logo img { width: 20px; height: 20px; display: block; border-radius: var(--r-sm); }
   .crumb-nav { display: flex; align-items: center; gap: 3px; min-width: 0; }
   .crumb-sep { color: var(--text-muted); font-size: 12px; padding: 0 1px; }
@@ -275,7 +278,7 @@
   .pending-btn.empty { background: var(--ok-soft); color: var(--ok); }
 
   .search {
-    width: 180px;
+    width: 176px;
     height: 26px;
     border: 1px solid var(--search-border);
     border-radius: var(--r-sm);
@@ -337,7 +340,9 @@
   /* ================= Floating Popovers ================= */
   .popover {
     position: fixed;
-    width: 276px;
+    width: 288px;
+    max-height: 420px;
+    overflow: auto;
     background: var(--bg-sidebar);
     border: 1px solid var(--hairline-strong);
     border-radius: var(--r-md);
@@ -363,6 +368,7 @@
     letter-spacing: 0.04em;
     padding: 8px 6px 4px;
   }
+  .pop-sep { height: 1px; background: var(--hairline); margin: 6px 4px; }
   .pop-opt {
     display: flex;
     align-items: center;
@@ -393,9 +399,12 @@
     outline: none;
   }
   .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--focus); }
+  .field textarea { resize: vertical; }
+  .check-line { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); cursor: pointer; }
+  .check-line input[type="checkbox"] { accent-color: var(--primary); }
   .form-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 4px; }
 
-  /* ================= Modal (Manual Task Creation — AC-08) ================= */
+  /* ================= Task Modals ================= */
   .modal-bg {
     position: fixed;
     inset: 0;
@@ -408,8 +417,10 @@
   }
   .modal-bg.open { display: flex; }
   .modal {
-    width: 460px;
+    width: 500px;
     max-width: 100%;
+    max-height: calc(100vh - 32px);
+    overflow: auto;
     background: var(--bg-sidebar);
     border: 1px solid var(--hairline-strong);
     border-radius: var(--r-lg);
@@ -419,8 +430,10 @@
     flex-direction: column;
     gap: 10px;
   }
+  .modal.wide { width: 640px; }
   .modal-head { display: flex; align-items: center; justify-content: space-between; font-size: 13.5px; font-weight: 600; color: var(--text-bright); }
   .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .field-row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
 
   /* ================= 3-Column Responsive Workbench (1280px+ safe) ================= */
   .main { flex: 1; display: grid; grid-template-columns: 248px minmax(0, 1fr) 280px; min-height: 0; }
@@ -433,6 +446,9 @@
   .right { background: var(--bg-sidebar); border-left: 1px solid var(--sep); display: flex; flex-direction: column; overflow: hidden; }
   .main.hide-left .left, .main.hide-right .right { display: none; }
   .center { background: var(--bg-editor); display: flex; flex-direction: column; overflow: hidden; min-width: 0; position: relative; }
+
+  .ws-pane { flex: 1; display: none; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; position: relative; }
+  .ws-pane.on { display: flex; }
 
   .sec { margin-bottom: 18px; }
   .sec-title {
@@ -447,10 +463,11 @@
     letter-spacing: 0.04em;
     text-transform: uppercase;
   }
+  .sec-title .act-row { display: inline-flex; align-items: center; gap: 8px; }
   .sec-title .act { color: var(--accent); font-weight: 500; text-transform: none; letter-spacing: 0; font-size: 11px; }
   .sec-title .act:hover { text-decoration: underline; }
 
-  /* Members (global shared pool — unified crisp naming) */
+  /* Members */
   .member {
     display: flex;
     gap: 8px;
@@ -498,13 +515,7 @@
     gap: 3px;
   }
   .role.asst-trigger:hover { filter: brightness(1.1); }
-  .m-state-row {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    margin-top: 2px;
-    font-size: 11px;
-  }
+  .m-state-row { display: flex; align-items: center; gap: 5px; margin-top: 2px; font-size: 11px; }
   .m-model { color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .m-st-work { color: var(--accent); font-weight: 500; flex: none; }
   .m-st-idle { color: var(--text-sub); flex: none; }
@@ -531,7 +542,7 @@
   .q-cal { color: var(--accent); font-size: 11px; flex: none; }
   .q-cal:hover { text-decoration: underline; }
 
-  /* Subtasks (clean VS Code thin icons) */
+  /* Subtasks */
   .st {
     display: flex;
     align-items: center;
@@ -548,7 +559,7 @@
   .st-name { flex: 1; font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .st-who { font-size: 11px; color: var(--text-muted); flex: none; }
 
-  /* ================= Center Header & Tabs ================= */
+  /* ================= Center Header & Tabs (Task Mode) ================= */
   .c-head {
     flex: none;
     height: 38px;
@@ -693,7 +704,7 @@
   }
   .unread-jump.show { display: inline-flex; }
 
-  /* ================= Composer (F1: Minimal Input + @ / Autocomplete + Fixed Ref Picker) ================= */
+  /* ================= Composer (F1) ================= */
   .composer { flex: none; background: var(--bg-editor); padding: 6px 18px 14px; }
   .composer-box {
     position: relative;
@@ -770,8 +781,15 @@
   .composer textarea::placeholder { color: var(--text-placeholder); }
   .composer-bar { display: flex; align-items: center; gap: 6px; }
 
-  /* ================= Board (Scoped Horizontal Scroll — 1280px Safe) ================= */
-  .board { padding: 16px 18px 28px; min-width: max-content; }
+  /* ================= Board ================= */
+  .board-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 18px 0;
+    gap: 8px;
+  }
+  .board { padding: 12px 18px 28px; min-width: max-content; }
   .lanes { display: grid; grid-template-columns: repeat(4, minmax(176px, 220px)); gap: 18px; position: relative; }
   .lane-title {
     font-size: 11px;
@@ -815,9 +833,9 @@
   .card .why { margin-top: 7px; color: var(--text-sub); font-size: 11.5px; line-height: 1.45; }
   svg.links { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
 
-  /* ================= Task Document View ================= */
-  .doc { max-width: 800px; margin: 0 auto; padding: 16px 20px 32px; }
-  .doc-bar { display: flex; align-items: center; gap: 7px; margin-bottom: 14px; flex-wrap: wrap; }
+  /* ================= Task Document View & Editor ================= */
+  .doc { max-width: 820px; margin: 0 auto; padding: 16px 20px 32px; }
+  .doc-bar { display: flex; align-items: center; gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
   .doc-bar b { color: var(--text-bright); font-weight: 600; }
   .doc-select {
     height: 24px;
@@ -848,6 +866,29 @@
   .doc-paper code { background: var(--bg-surface); padding: 1px 5px; border-radius: var(--r-xs); color: var(--text); font-size: 12px; }
   .lock-tag { font-size: 10px; color: var(--text-muted); margin-left: 3px; }
 
+  .doc-editor {
+    background: var(--bg-surface);
+    border-radius: var(--r-md);
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .dep-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+  .dep-opt {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: var(--r-sm);
+    background: var(--bg-editor);
+    border: 1px solid var(--hairline-strong);
+    font-size: 11.5px;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .dep-opt input { accent-color: var(--primary); }
+
   .diff-panel { margin-bottom: 16px; border-radius: var(--r-md); overflow: hidden; background: var(--bg-code); font-size: 12px; }
   .diff-head { display: flex; justify-content: space-between; padding: 5px 10px; background: var(--bg-sidebar); color: var(--text-sub); font-size: 11.5px; }
   .diff-panel pre { margin: 0; padding: 6px 0; line-height: 1.55; overflow-x: auto; }
@@ -855,7 +896,7 @@
   .diff-panel .del { background: var(--diff-del-bg); color: var(--diff-del-fg); }
   .diff-panel .add { background: var(--diff-add-bg); color: var(--diff-add-fg); }
 
-  /* ================= Right Panel (Artifacts + Subtasks) ================= */
+  /* ================= Right Panel ================= */
   .r-arts { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   .r-head { flex: none; padding: 12px 12px 6px; }
   .r-head .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px; }
@@ -900,15 +941,19 @@
     opacity: 0;
     transition: .2s;
     pointer-events: none;
-    z-index: 80;
+    z-index: 90;
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .member-wrap { position:relative; }
+  .member-wrap .asst-trigger { position:absolute; top:8px; right:7px; }
+  .member-wrap:has(.asst-trigger) .m-name { max-width:104px; }
 </style>
 </head>
 <body>
 
 <!-- ================= TOP BAR ================= -->
 <header class="topbar">
+  <button class="btn icon" id="backLauncher" title="返回项目大厅">←</button>
   <button class="btn icon" id="toggleLeft" title="折叠左栏">◧</button>
   <div class="logo"><img src="../web/public/logo.svg" alt="星河">星河</div>
   <nav class="crumb-nav" aria-label="项目与任务切换">
@@ -942,7 +987,7 @@
 <div class="popover" id="calPop"></div>
 <div class="popover" id="refPop"></div>
 
-<!-- Manual Task Creation Modal (Works without Assistant — AC-08) -->
+<!-- Manual New Task Modal (Works without Assistant — AC-08) -->
 <div class="modal-bg" id="newTaskModal">
   <div class="modal" role="dialog" aria-label="新建任务">
     <div class="modal-head"><span>新建任务</span><button class="btn ghost sm" id="closeNewModal">✕</button></div>
@@ -950,12 +995,52 @@
       <div class="field"><label for="ntProj">所属项目</label><select id="ntProj"></select></div>
       <div class="field"><label for="ntOwner">承办成员</label><select id="ntOwner"></select></div>
     </div>
-    <div class="field"><label for="ntTitle">任务标题</label><input id="ntTitle" placeholder="例如：实现星型路由拦截测试"></div>
-    <div class="field"><label for="ntScope">修改范围（file_scope）</label><input id="ntScope" class="mono" placeholder="例如：internal/star/router.go, router_test.go"></div>
-    <div class="field"><label for="ntAccept">验收标准</label><textarea id="ntAccept" rows="2" placeholder="关键验证项与交付证据要求"></textarea></div>
+    <div class="field-row">
+      <div class="field"><label for="ntTitle">任务标题</label><input id="ntTitle" placeholder="例如：实现星型路由拦截测试"></div>
+      <div class="field"><label for="ntAppt">角色任命</label><select id="ntAppt"></select></div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label for="ntScope">修改范围（file_scope）</label><input id="ntScope" class="mono" placeholder="internal/star/router.go"></div>
+      <div class="field"><label for="ntWhy">分派理由</label><input id="ntWhy" placeholder="例如：Go 实现稳定 · 池余量充足"></div>
+    </div>
+    <div class="field"><label for="ntGoal">任务目标</label><textarea id="ntGoal" rows="2" placeholder="清晰交付目标与边界"></textarea></div>
+    <div class="field"><label for="ntAccept">验收标准（每行一条）</label><textarea id="ntAccept" rows="2" placeholder="单测全通过并附验证证据"></textarea></div>
+    <div class="field" id="ntDocsField">
+      <label>固定输入资料（发布时冻结版本）</label>
+      <div class="dep-grid" id="ntDocsList"></div>
+    </div>
+    <label class="check-line"><input type="checkbox" id="ntAddAccept"> 附带独立「验收」子任务</label>
     <div class="form-actions">
       <button class="btn" id="ntSaveDraft">保存草稿</button>
       <button class="btn primary" id="ntPublish">发布并分配</button>
+    </div>
+  </div>
+</div>
+
+<!-- Manual Subtask Modal (AC-08: Decomposition & Dependencies with Cycle Guard) -->
+<div class="modal-bg" id="subtaskModal">
+  <div class="modal" role="dialog" aria-label="拆解子任务">
+    <div class="modal-head"><span>新增子任务</span><button class="btn ghost sm" id="closeSubModal">✕</button></div>
+    <div class="field-row">
+      <div class="field"><label for="stName">子任务名称</label><input id="stName" placeholder="例如：补充边界单测"></div>
+      <div class="field"><label for="stLane">所属阶段</label><select id="stLane"></select></div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label for="stOwner">承办成员</label><select id="stOwner"></select></div>
+      <div class="field"><label for="stAppt">角色任命</label><select id="stAppt"></select></div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label for="stScope">修改范围（file_scope）</label><input id="stScope" class="mono" placeholder="auth/lock.test.ts"></div>
+      <div class="field"><label for="stWhy">分派理由</label><input id="stWhy" placeholder="例如：与实现成员异构校验"></div>
+    </div>
+    <div class="field">
+      <label>前置依赖</label>
+      <div class="dep-grid" id="stDepsList"></div>
+    </div>
+    <div class="field"><label for="stGoal">目标</label><textarea id="stGoal" rows="2" placeholder="本子任务完成标准"></textarea></div>
+    <div class="form-actions">
+      <button class="btn" id="stSaveDraft">存为草稿</button>
+      <button class="btn primary" id="stPublish">发布子任务</button>
     </div>
   </div>
 </div>
@@ -965,60 +1050,68 @@
   <!-- ================= LEFT (Global Shared Members + Quota Pools) ================= -->
   <aside class="col left">
     <div class="sec">
-      <div class="sec-title">成员 · <span id="memberCount">4</span></div>
+      <div class="sec-title"><span>成员 · <span id="memberCount">4</span></span></div>
       <div id="memberList"></div>
     </div>
     <div class="sec">
-      <div class="sec-title">额度池</div>
+      <div class="sec-title"><span>额度池</span></div>
       <div id="quotaList"></div>
     </div>
   </aside>
 
-  <!-- ================= CENTER ================= -->
+  <!-- ================= CENTER (Task Execution) ================= -->
   <section class="center">
-    <div class="c-head">
-      <div class="c-title">
-        <span id="centerTitle"># 登录模块重构</span>
-        <span class="c-meta mono" id="centerId">T-012</span>
-        <span class="c-meta" id="centerMeta">· 4 子任务</span>
-        <button class="filter-tag" id="activeFilterChip" title="返回全组"></button>
+
+    <!-- Task Execution Workspace -->
+    <div class="ws-pane on" id="taskWorkspace">
+      <div class="c-head">
+        <div class="c-title">
+          <span id="centerTitle"># 登录模块重构</span>
+          <span class="c-meta mono" id="centerId">T-012</span>
+          <span class="c-meta" id="centerMeta">· 4 子任务</span>
+          <button class="filter-tag" id="activeFilterChip" title="返回全组"></button>
+        </div>
+        <div class="spacer"></div>
+        <div class="tabs" id="tabs" role="tablist">
+          <button data-v="feed" class="on" role="tab" aria-selected="true">协作交互</button>
+          <button data-v="board" role="tab" aria-selected="false">任务流</button>
+          <button data-v="doc" role="tab" aria-selected="false">任务文档</button>
+        </div>
       </div>
-      <div class="spacer"></div>
-      <div class="tabs" id="tabs" role="tablist">
-        <button data-v="feed" class="on" role="tab" aria-selected="true">协作交互</button>
-        <button data-v="board" role="tab" aria-selected="false">任务流</button>
-        <button data-v="doc" role="tab" aria-selected="false">任务文档</button>
+
+      <!-- Feed View -->
+      <div class="view on" id="v-feed">
+        <div class="feed" id="feed"></div>
       </div>
-    </div>
+      <button class="unread-jump" id="unreadJump"></button>
 
-    <!-- Feed View -->
-    <div class="view on" id="v-feed">
-      <div class="feed" id="feed"></div>
-    </div>
-    <button class="unread-jump" id="unreadJump"></button>
-
-    <!-- Board View -->
-    <div class="view" id="v-board">
-      <div class="board">
-        <div class="lanes" id="lanes"><svg class="links" id="links"></svg></div>
+      <!-- Board View -->
+      <div class="view" id="v-board">
+        <div class="board-head">
+          <span class="c-meta" id="boardSummary"></span>
+          <button class="btn sm" id="boardAddSubBtn">＋ 新增子任务</button>
+        </div>
+        <div class="board">
+          <div class="lanes" id="lanes"><svg class="links" id="links"></svg></div>
+        </div>
       </div>
-    </div>
 
-    <!-- Task Document View -->
-    <div class="view" id="v-doc">
-      <div class="doc" id="docContainer"></div>
-    </div>
+      <!-- Task Document View -->
+      <div class="view" id="v-doc">
+        <div class="doc" id="docContainer"></div>
+      </div>
 
-    <!-- Composer (F1: Minimal Input + Dynamic Placeholder + @ / Autocomplete + Fixed Ref) -->
-    <div class="composer">
-      <div class="composer-box">
-        <div class="suggest" id="suggest"></div>
-        <div class="ref-chips" id="refChips"></div>
-        <textarea id="input" placeholder="@ 成员，/ 指令…"></textarea>
-        <div class="composer-bar">
-          <button class="btn sm ghost" id="refBtn">引用</button>
-          <div class="spacer"></div>
-          <button class="btn sm primary" id="send">发送</button>
+      <!-- Composer (F1) -->
+      <div class="composer">
+        <div class="composer-box">
+          <div class="suggest" id="suggest"></div>
+          <div class="ref-chips" id="refChips"></div>
+          <textarea id="input" placeholder="@ 成员，/ 指令…"></textarea>
+          <div class="composer-bar">
+            <button class="btn sm ghost" id="refBtn">引用</button>
+            <div class="spacer"></div>
+            <button class="btn sm primary" id="send">发送</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1040,7 +1133,13 @@
       <div class="alist" id="artList"></div>
     </div>
     <div class="r-subtasks">
-      <div class="sec-title">子任务 <button class="act" id="gotoBoard">任务流</button></div>
+      <div class="sec-title">
+        <span>子任务</span>
+        <span class="act-row">
+          <button class="act" id="addSubtaskBtn">＋ 拆解</button>
+          <button class="act" id="gotoBoard">任务流</button>
+        </span>
+      </div>
       <div id="subtaskList"></div>
     </div>
   </aside>
@@ -1049,20 +1148,39 @@
 <div class="toast" id="toast"></div>
 
 <script>
+/* ---------------- Utilities ---------------- */
+const $ = s => document.querySelector(s);
+const escHtml = s => String(s == null ? "" : s)
+  .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const nowHHMM = () => new Date().toTimeString().slice(0, 5);
+
 /* ---------------- Single Source of Truth Data ---------------- */
 const pools = [
-  {id:"chatgpt", name:"ChatGPT Pro", kind:"5h 窗口 · 估算", used:44, resetIn:"3h20m", who:"Codex-助理 · Codex-实现"},
-  {id:"claude",  name:"Claude Max",  kind:"5h 窗口 · 估算", used:58, resetIn:"2h13m", who:"Claude-Opus · Claude-Sonnet"},
+  {id:"chatgpt", name:"ChatGPT Pro", kind:"5h 窗口 · 估算", used:44, resetIn:"3h20m"},
+  {id:"claude",  name:"Claude Max",  kind:"5h 窗口 · 估算", used:58, resetIn:"2h13m"},
 ];
 
-// Global shared AI members (consistent naming across all panels; zero state contradiction)
 const members = [
   {id:"codex_a", name:"Codex-助理",    short:"CA", harness:"Codex",  model:"GPT-5",  poolId:"chatgpt", role:"助理", status:"idle",    updatedAt:"14:50", deliverable:"T-012.2 退回单草稿（附 S-003）", act:"空闲 · 待确认 T-012.2 退回单", canBeAssistant:true},
-  {id:"codex_w", name:"Codex-实现",    short:"CW", harness:"Codex",  model:"GPT-5",  poolId:"chatgpt", role:"实现", status:"idle",    updatedAt:"14:44", deliverable:"实现与验证报告.md (S-002)", act:"空闲 · 已交付 S-002 待拍板"},
+  {id:"codex_w", name:"Codex-实现",    short:"CW", harness:"Codex",  model:"GPT-5",  poolId:"chatgpt", role:"实现", status:"idle",    updatedAt:"14:44", deliverable:"实现与验证报告.md (S-002)", act:"空闲 · 已交付 S-002 待拍板", canBeAssistant:false},
   {id:"opus",    name:"Claude-Opus",   short:"CO", harness:"Claude", model:"Opus",   poolId:"claude",  role:"架构", status:"working", updatedAt:"14:51", workSummary:"T-015 额度池 SQLite 表与校准契约", progress:"40%", duration:"02:15", deliverable:"重构方案.md (S-001)", act:"工作中 · T-015（40%）", canBeAssistant:true},
   {id:"sonnet",  name:"Claude-Sonnet", short:"CS", harness:"Claude", model:"Sonnet", poolId:"claude",  role:"评审", status:"offline", updatedAt:"14:49", deliverable:"评审意见 R1.md (S-003)", act:"离线 · 已交付评审 R1", canBeAssistant:true},
 ];
 const adminUser = {id:"me", name:"admin", short:"AD", isMe:true};
+
+const roleTemplates = [
+  {id:"assistant",   name:"管理员助理",   summary:"拆解起草、预检摘要、静态查询；受服务端权限等级约束"},
+  {id:"architect",   name:"架构设计",     summary:"输出方案文档、模块边界、数据契约与回滚策略"},
+  {id:"implementer", name:"代码实现",     summary:"严格按固定方案与 file_scope 编码并附验证报告"},
+  {id:"reviewer",    name:"异构评审",     summary:"基于冻结交付只读评审，区分必修项与建议项"},
+];
+
+const appointments = [
+  {id:"A-assistant-codex",  roleId:"assistant",   memberId:"codex_a", name:"A-assistant-codex.md",  rev:1, ref:"appointments/A-assistant-codex.md@5120ab9",  note:"默认 L1 权限，正式动作须 admin 确认"},
+  {id:"A-architect-opus",   roleId:"architect",   memberId:"opus",    name:"A-architect-opus.md",   rev:1, ref:"appointments/A-architect-opus.md@21fa8b1",   note:"负责架构方案与 SQLite/Git 存储边界设计"},
+  {id:"A-implementer-codex",roleId:"implementer", memberId:"codex_w", name:"A-implementer.md",      rev:1, ref:"appointments/A-implementer.md@a1f3c9e",      note:"按 file_scope 编码，输出单测验证证据"},
+  {id:"A-reviewer-sonnet",  roleId:"reviewer",    memberId:"sonnet",  name:"A-reviewer-sonnet.md",  rev:1, ref:"appointments/A-reviewer-sonnet.md@9c42e11",  note:"异构只读评审，不修改原作者源码"},
+];
 
 const statusMeta = {
   working: { text:"工作中", cls:"m-st-work", dot:"var(--run)" },
@@ -1078,28 +1196,49 @@ const assistantLevels = [
 let currentAssistant = "codex_a";
 let currentLevel = "L1";
 
-// Project -> Task 2-level hierarchy (with default Inbox)
+// Project -> Task 2-level hierarchy (Git project.md separated from SQLite project_bindings workdir)
 const projects = [
-  {id:"P-xinghe", name:"xinghe", workdir:"d:\\code\\ai\\xinghe", sharedDocs:[
-    {ref:"P-xinghe/docs/需求v0.6@98ff42b", name:"星河-需求文档 v0.6"},
-    {ref:"P-xinghe/AGENTS.md@960db1f", name:"AGENTS.md 规范"},
-  ]},
-  {id:"P-research", name:"AI 行业调研", workdir:"（纯文档项目 · 无代码仓）", sharedDocs:[
-    {ref:"P-research/outline.md@31c09aa", name:"2026 Agent Harness 调研大纲"},
-  ]},
-  {id:"P-inbox", name:"收件箱", workdir:"默认临时任务容器", sharedDocs:[]},
+  {
+    id:"P-xinghe", name:"xinghe", archived:false, isInbox:false, rev:3,
+    goal:"可视化多 Harness Agent 协同工作台，首版打通本地 Codex CLI / Claude Code 星型协作与 Git+SQLite 正式版本闭环。",
+    workdir:"d:\\code\\ai\\xinghe",
+    sharedDocs:[
+      {id:"sd-1", name:"星河-需求文档 v0.6", ref:"P-xinghe/docs/需求v0.6@98ff42b", rev:6},
+      {id:"sd-2", name:"AGENTS.md 协作规范", ref:"P-xinghe/AGENTS.md@960db1f", rev:2},
+    ],
+  },
+  {
+    id:"P-research", name:"AI 行业调研", archived:false, isInbox:false, rev:1,
+    goal:"持续跟踪主流本地与云端 Agent Harness 能力、协议与订阅成本结构。",
+    workdir:"",
+    sharedDocs:[
+      {id:"sd-3", name:"2026 Agent Harness 调研大纲", ref:"P-research/outline.md@31c09aa", rev:1},
+    ],
+  },
+  {
+    id:"P-inbox", name:"收件箱", archived:false, isInbox:true, rev:1,
+    goal:"默认临时任务容器，可随时将任务归入具体项目。",
+    workdir:"",
+    sharedDocs:[],
+  },
 ];
 
 const tasks = [
   {
     id:"T-012", projectId:"P-xinghe", title:"登录模块重构",
+    owner:"codex_a", appointment:"A-assistant-codex.md", biz:["评审中","brand"], run:["运行中","run"], rev:4, specRev:2,
+    scope:"docs/重构方案.md, auth/*", why:"多角色接力 + 异构评审", inputs:"P-xinghe/docs/需求v0.6@98ff42b",
+    goal:"重构登录态 token 刷新流程，实现同会话单飞互斥刷新、过期清理与完整单测证据。",
+    accept:["并发刷新互斥且无重复请求","refresh 过期清当前端会话并跳转登录","通过异构评审并留存交付清单"],
+    progress:["14:05 发布 4 阶段子任务分工","14:20 验收 T-012.1 方案","14:49 收到 S-003 评审意见（1 项必修）"],
+    updatedAt:"14:50",
     laneNames:["1 · 方案","2 · 实现","3 · 评审","4 · 验收"],
     subtasks:[
-      {id:"T-012.1", name:"重构方案", owner:"opus", lane:0, biz:["已验收","ok"], run:["已退出","gray"], rev:2, specRev:1, scope:"docs/重构方案.md", why:"架构设计强 · Claude Max 充足", deps:[], inputs:"P-xinghe/docs/需求v0.6@98ff42b",
+      {id:"T-012.1", name:"重构方案", owner:"opus", appointment:"A-architect-opus.md", lane:0, biz:["已验收","ok"], run:["已退出","gray"], rev:2, specRev:1, scope:"docs/重构方案.md", why:"架构设计强 · Claude Max 充足", deps:[], inputs:"P-xinghe/docs/需求v0.6@98ff42b",
        goal:"设计单飞刷新机制，保证同会话并发请求只刷新一次 token，附回滚方案。",
        accept:["并发刷新互斥，无重复请求","明确文件改动边界与回滚开关"],
        progress:["14:10 梳理现有 auth 拦截器","14:18 交付重构方案.md（S-001）","14:20 管理员验收通过"]},
-      {id:"T-012.2", name:"实现 token 刷新", owner:"codex_w", lane:1, biz:["评审中","brand"], run:["已退出","gray"], rev:6, specRev:2, scope:"auth/session.ts, auth/lock.ts, auth/session.test.ts", why:"多文件实现稳 · 与评审异构", deps:["T-012.1"], inputs:"S-001 (重构方案.md@v2)",
+      {id:"T-012.2", name:"实现 token 刷新", owner:"codex_w", appointment:"A-implementer.md", lane:1, biz:["评审中","brand"], run:["已退出","gray"], rev:6, specRev:2, scope:"auth/session.ts, auth/lock.ts, auth/session.test.ts", why:"多文件实现稳 · 与评审异构", deps:["T-012.1"], inputs:"S-001 (重构方案.md@v2)",
        goal:"按 S-001 实现单飞刷新，改动收敛在 file_scope 内。",
        accept:["并发仅触发一次刷新","refresh 过期清理当前端会话并跳登录页","单元测试全部通过并附证据"],
        decisions:["14:37 补充（spec_revision → 2）：refresh 过期仅清当前端会话。"],
@@ -1110,11 +1249,11 @@ const tasks = [
          ["add","+ submission_ref: S-002 (c91d04a)"],
          ["add","+ - 14:44 交付 S-002（单测 19/19）"],
        ]}},
-      {id:"T-012.3", name:"异构代码评审", owner:"sonnet", lane:2, biz:["已提交","gray"], run:["已退出","gray"], rev:2, specRev:1, scope:"只读 S-002 + 评审报告", why:"异构模型交叉检查", deps:["T-012.2"], note:"1 项必修", inputs:"S-002 (c91d04a)",
+      {id:"T-012.3", name:"异构代码评审", owner:"sonnet", appointment:"A-reviewer-sonnet.md", lane:2, biz:["已提交","gray"], run:["已退出","gray"], rev:2, specRev:1, scope:"只读 S-002 + 评审报告", why:"异构模型交叉检查", deps:["T-012.2"], note:"1 项必修", inputs:"S-002 (c91d04a)",
        goal:"针对冻结交付 S-002 进行独立异构评审，核查并发锁边界与异常路径。",
        accept:["明确区分必修项与建议项","不修改原作者文件，输出独立评审报告"],
        progress:["14:45 领取 S-002 固定快照","14:49 交付评审意见 R1.md（S-003），含 1 项必修"]},
-      {id:"T-012.4", name:"验收合并", owner:"me", lane:3, biz:["待决策","warn"], run:["—","gray"], rev:1, specRev:1, scope:"冻结版本", why:"admin 最终验收", deps:["T-012.3"], inputs:"S-002, S-003",
+      {id:"T-012.4", name:"验收合并", owner:"me", appointment:"—", lane:3, biz:["待决策","warn"], run:["—","gray"], rev:1, specRev:1, scope:"冻结版本", why:"admin 最终验收", deps:["T-012.3"], inputs:"S-002, S-003",
        goal:"综合 S-002 与评审 S-003 结论，决定退回返工或记录理由直接验收。",
        accept:["必修项已闭环，或管理员显式记录覆盖理由"],
        progress:["14:50 等待 admin 决策"]},
@@ -1132,7 +1271,12 @@ const tasks = [
        md:`<h3>任命：管理员助理</h3><p>成员：<b>Codex-助理</b>（Codex · GPT-5）</p><h3>职责</h3><ul><li>拆解任务、推荐分工与 <code>file_scope</code></li><li>交付预检与摘要</li></ul><h3>边界</h3><ul><li>受服务端权限等级（首版 L1）强制约束</li></ul>`},
     ],
     decisions:[
-      {id:"dec-1", msgId:"pendingDecision", taskId:"T-012", subtaskId:"T-012.2", title:"T-012.2 评审含 1 项必修：退回 Codex-实现 返工？", evidence:"S-003 针对 S-002：lock.acquire 缺少超时保护", done:false, resolution:""}
+      {
+        id:"dec-1", kind:"review_gate", msgId:"pendingDecision", taskId:"T-012", subtaskId:"T-012.2", targetOwner:"codex_w", blocking:true,
+        title:"T-012.2 评审含 1 项必修：退回 Codex-实现 返工？",
+        evidence:"S-003 针对 S-002：lock.acquire 缺少超时保护",
+        done:false, resolution:"",
+      }
     ],
     messages:[
       {kind:"me", ch:"codex_a", cmd:"起草", time:"14:02", html:`<span class="mention">@Codex-助理</span> 登录模块重构：token 过期后单飞刷新，并发不重复刷新。方案给 Claude-Opus，实现给 Codex-实现，评审给 Claude-Sonnet。`},
@@ -1163,11 +1307,17 @@ const tasks = [
   },
   {
     id:"T-015", projectId:"P-xinghe", title:"额度池后端接口",
+    owner:"opus", appointment:"A-architect-opus.md", biz:["已发布","brand"], run:["运行中 · 40%","run"], rev:1, specRev:1,
+    scope:"docs/schema-quota.md, internal/member/quota.go", why:"架构先行 + Go 落地", inputs:"P-xinghe/docs/需求v0.6@98ff42b",
+    goal:"完成共享额度池权威表设计及手动校准 HTTP/服务接口。",
+    accept:["兼容 SQLite 事务与 Go 1.20","未知用量显式标示估算/待校准"],
+    progress:["14:49 启动 T-015.1 设计"],
+    updatedAt:"14:51",
     laneNames:["1 · 设计","2 · 实现","3 · 评审","4 · 验收"],
     subtasks:[
-      {id:"T-015.1", name:"SQLite 表与校准契约", owner:"opus", lane:0, biz:["已发布","brand"], run:["运行中 · 40%","run"], rev:1, specRev:1, scope:"docs/schema-quota.md", why:"数据模型设计严谨", deps:[], inputs:"P-xinghe/docs/需求v0.6@98ff42b",
+      {id:"T-015.1", name:"SQLite 表与校准契约", owner:"opus", appointment:"A-architect-opus.md", lane:0, biz:["已发布","brand"], run:["运行中 · 40%","run"], rev:1, specRev:1, scope:"docs/schema-quota.md", why:"数据模型设计严谨", deps:[], inputs:"P-xinghe/docs/需求v0.6@98ff42b",
        goal:"定义 quota_pools 与 usage_records 权威表结构及手动校准接口。", accept:["兼容 SQLite 事务","未知费用显式标记，不填零"], progress:["14:49 Claude-Opus 领取并启动执行（40%）"]},
-      {id:"T-015.2", name:"Go 服务实现", owner:"codex_w", lane:1, biz:["待依赖","gray"], run:["—","gray"], rev:1, specRev:1, scope:"internal/member/quota.go", why:"Go 1.20 编码稳定", deps:["T-015.1"], inputs:"待 T-015.1 交付",
+      {id:"T-015.2", name:"Go 服务实现", owner:"codex_w", appointment:"A-implementer.md", lane:1, biz:["待依赖","gray"], run:["—","gray"], rev:1, specRev:1, scope:"internal/member/quota.go", why:"Go 1.20 编码稳定", deps:["T-015.1"], inputs:"待 T-015.1 交付",
        goal:"按契约实现额度池读写与手动校准 API。", accept:["通过 go build/vet/test"], progress:["等待 T-015.1 交付"]},
     ],
     arts:[
@@ -1182,13 +1332,16 @@ const tasks = [
   },
   {
     id:"T-021", projectId:"P-research", title:"多 Harness 能力对比报告",
-    laneNames:["1 · 收集","2 · 撰写","3 · 核查","4 · 验收"],
-    subtasks:[
-      {id:"T-021.1", name:"主流 CLI 特性整理", owner:"opus", lane:0, biz:["已验收","ok"], run:["已退出","gray"], rev:1, specRev:1, scope:"reports/cli-matrix.md", why:"长文档归纳能力强", deps:[], inputs:"P-research/outline.md@31c09aa",
-       goal:"整理 Codex CLI、Claude Code、OpenCode 非交互与会话恢复能力矩阵。", accept:["全部结论附版本号与来源"], progress:["昨日已验收交付"]},
-    ],
+    owner:"opus", appointment:"A-architect-opus.md", biz:["已验收","ok"], run:["已退出","gray"], rev:2, specRev:1,
+    scope:"reports/cli-matrix.md", why:"长文档归纳能力强", inputs:"P-research/outline.md@31c09aa",
+    goal:"整理 Codex CLI、Claude Code、OpenCode 非交互调用与会话恢复能力矩阵。",
+    accept:["全部结论附实测版本号与来源"],
+    progress:["昨日验收通过（S-011）"],
+    updatedAt:"昨天",
+    laneNames:["1 · 执行"],
+    subtasks:[],
     arts:[
-      {id:"r_mat", type:"delivery", name:"CLI 能力矩阵.md", by:"opus", time:"昨天", state:["S-011","gray"], ref:"T-021.1/reports/cli-matrix.md · 8c4120e",
+      {id:"r_mat", type:"delivery", name:"CLI 能力矩阵.md", by:"opus", time:"昨天", state:["S-011","gray"], ref:"T-021/reports/cli-matrix.md · 8c4120e",
        md:`<h3>主流 CLI 对比结论</h3><ul><li>厂家 harness 与自家模型深度耦合，且承接订阅周期额度</li><li>非交互模式均支持参数数组调用与文件回收</li></ul>`},
     ],
     decisions:[],
@@ -1197,12 +1350,15 @@ const tasks = [
     ],
   },
   {
-    id:"T-099", projectId:"P-inbox", title:"临时：整理本周发布清单",
-    laneNames:["1 · 执行","2 · 验收"],
-    subtasks:[
-      {id:"T-099.1", name:"汇总本周变更", owner:"codex_a", lane:0, biz:["草稿","gray"], run:["—","gray"], rev:1, specRev:1, scope:"CHANGELOG.md", why:"轻量汇总", deps:[], inputs:"—",
-       goal:"汇总本周提交记录草拟变更日志。", accept:["按新增/变更/修复分类"], progress:["草稿未发布"]},
-    ],
+    id:"T-099", projectId:"P-inbox", title:"整理本周发布清单",
+    owner:"codex_a", appointment:"A-assistant-codex.md", biz:["草稿","gray"], run:["—","gray"], rev:1, specRev:1,
+    scope:"CHANGELOG.md", why:"轻量日志汇总", inputs:"—",
+    goal:"汇总本周提交记录草拟变更日志（新增 / 变更 / 修复）。",
+    accept:["符合 AGENTS.md 变更日志分类约定"],
+    progress:["草稿待发布"],
+    updatedAt:"13:20",
+    laneNames:["1 · 执行"],
+    subtasks:[],
     arts:[],
     decisions:[],
     messages:[],
@@ -1210,23 +1366,78 @@ const tasks = [
 ];
 
 /* ---------------- UI State ---------------- */
-const $ = s => document.querySelector(s);
-const M = id => id === "me" ? adminUser : members.find(m => m.id === id);
+const M = id => id === "me" ? adminUser : (members.find(m => m.id === id) || {id, name:id, short:"?", harness:"", model:""});
 const P = id => projects.find(p => p.id === id);
 const PoolOf = m => pools.find(p => p.id === m.poolId);
-const curTask = () => tasks.find(t => t.id === currentTaskId);
+const curTask = () => tasks.find(t => t.id === currentTaskId) || null;
+const poolMembersText = poolId => {
+  const names = members.filter(m => m.poolId === poolId).map(m => m.name);
+  return names.length ? names.join(" · ") : "未绑定成员";
+};
 
 let currentProjectId = "P-xinghe";
 let currentTaskId = "T-012";
 let activeMember = null;
 let activeChannel = "all";
-let activeSubtaskId = "T-012.2";
+let activeDocTarget = "T-012.2"; // "__parent__" or subtask.id
+let docEditMode = false;
+let previewReturnState = null;
 let activeArtId = null;
 let showDocDiff = false;
 let artFilter = "all";
 let searchQuery = "";
 let attachedRefs = [];
 let unreadCount = 0;
+let decisionSeq = 2;
+
+/* ---------------- Cycle Detection for Subtask Dependencies ---------------- */
+function hasCycle(subtasks, nodeId, candidateDepId){
+  if (nodeId && nodeId === candidateDepId) return true;
+  if (!nodeId) return false;
+  const depMap = new Map(subtasks.map(s => [s.id, s.deps || []]));
+  const visited = new Set();
+  const stack = [candidateDepId];
+  while (stack.length) {
+    const cur = stack.pop();
+    if (cur === nodeId) return true;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    (depMap.get(cur) || []).forEach(n => stack.push(n));
+  }
+  return false;
+}
+
+/* ---------------- Task Status Aggregation Helpers ---------------- */
+function taskCategory(t){
+  if (t.decisions.some(d => !d.done)) return "pending";
+  const states = t.subtasks.length ? t.subtasks.map(s => s.biz[0]) : [t.biz[0]];
+  if (states.every(s => s === "已取消")) return "cancelled";
+  if (states.every(s => s === "草稿")) return "draft";
+  if (states.every(s => s === "已验收")) return "done";
+  return "active";
+}
+function taskSummaryBiz(t){
+  if (t.decisions.some(d => !d.done)) return ["待决策", "warn"];
+  if (!t.subtasks.length) return t.biz;
+  const states = t.subtasks.map(s => s.biz[0]);
+  if (states.every(s => s === "已取消")) return ["已取消", "gray"];
+  if (states.every(s => s === "已验收")) return ["已验收", "ok"];
+  if (states.every(s => s === "草稿")) return ["草稿", "gray"];
+  if (states.includes("待修订")) return ["待修订", "warn"];
+  if (states.includes("评审中")) return ["评审中", "brand"];
+  return ["进行中", "brand"];
+}
+function taskSummaryRun(t){
+  if (!t.subtasks.length) return t.run;
+  const running = t.subtasks.find(s => s.run[1] === "run");
+  return running ? running.run : ["空闲", "gray"];
+}
+function taskOwnersSummary(t){
+  const ids = t.subtasks.length
+    ? [...new Set(t.subtasks.map(s => s.owner).filter(id => id !== "me"))]
+    : [t.owner];
+  return ids.length ? ids.map(id => M(id).name).join(" / ") : "admin";
+}
 
 /* ---------------- 3-State Theme (System / Light / Dark) ---------------- */
 const themeModes = ["system", "light", "dark"];
@@ -1239,10 +1450,10 @@ function applyThemeMode(mode){
     : mode;
   document.documentElement.setAttribute("data-theme", resolved);
   document.documentElement.setAttribute("data-theme-mode", mode);
-  localStorage.setItem("xinghe-theme-mode", mode);
+  try { localStorage.setItem("xinghe-theme-mode", mode); } catch (_) {}
   $("#themeBtn").textContent = themeIcons[mode];
   $("#themeBtn").title = `主题：${themeNames[mode]}（点击切换）`;
-  if ($("#v-board").classList.contains("on")) requestAnimationFrame(drawLinks);
+  if (typeof drawLinks === "function" && $("#v-board")?.classList.contains("on")) requestAnimationFrame(drawLinks);
 }
 
 $("#themeBtn").onclick = () => {
@@ -1253,9 +1464,7 @@ $("#themeBtn").onclick = () => {
 };
 
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-  if ((document.documentElement.getAttribute("data-theme-mode") || "system") === "system") {
-    applyThemeMode("system");
-  }
+  if ((document.documentElement.getAttribute("data-theme-mode") || "system") === "system") applyThemeMode("system");
 });
 
 /* ---------------- Popover Manager ---------------- */
@@ -1267,76 +1476,135 @@ function toggleAnchoredPop(pop, anchor, alignRight){
   closeAllPopovers();
   if (isOpen) return;
   const r = anchor.getBoundingClientRect();
-  pop.style.top = Math.min(r.bottom + 6, window.innerHeight - 320) + "px";
-  if (alignRight) {
-    pop.style.left = Math.max(8, r.right - 276) + "px";
-  } else {
-    pop.style.left = Math.min(r.left, window.innerWidth - 290) + "px";
-  }
+  pop.style.top = Math.max(8, Math.min(r.bottom + 6, window.innerHeight - 360)) + "px";
+  pop.style.left = alignRight
+    ? Math.max(8, r.right - 288) + "px"
+    : Math.min(r.left, window.innerWidth - 300) + "px";
   pop.classList.add("open");
+}
+
+window.addEventListener("storage", e => {
+  if (e.key === "xinghe-theme-mode") applyThemeMode(themeModes.includes(e.newValue) ? e.newValue : "system");
+});
+
+/* Shared contract: identical seed and versioned session payload in both standalone pages. */
+const sessionKey = "xinghe-proto-session-v1";
+function restoreSession(){
+  try {
+    const s = JSON.parse(sessionStorage.getItem(sessionKey) || "null");
+    if (!s || s.version !== 1) return;
+    const arrays = {projects, tasks, members, pools, appointments};
+    if (!Object.keys(arrays).every(k => Array.isArray(s[k]))) return;
+    if (!s.projects.length || !s.members.length || !s.pools.length) return;
+    if (!s.projects.every(p => p.id && typeof p.name === "string" && Array.isArray(p.sharedDocs))) return;
+    if (!s.tasks.every(t => s.projects.some(p => p.id === t.projectId) &&
+      [t.subtasks,t.messages,t.decisions,t.arts,t.laneNames,t.biz,t.run,t.progress].every(Array.isArray))) return;
+    if (!s.members.every(m => m.id && statusMeta[m.status])) return;
+    Object.entries(arrays).forEach(([k, a]) => a.splice(0, a.length, ...s[k]));
+    currentAssistant = members.some(m => m.id === s.currentAssistant && m.canBeAssistant) ? s.currentAssistant : members.find(m => m.canBeAssistant)?.id || members[0].id;
+    currentLevel = "L1";
+    if (projects.some(p => p.id === s.currentProjectId)) currentProjectId = s.currentProjectId;
+    if (tasks.some(t => t.id === s.currentTaskId)) currentTaskId = s.currentTaskId;
+    decisionSeq = Math.max(Number(s.decisionSeq) || 2, ...tasks.flatMap(t => t.decisions.map(d => Number(d.id.replace("dec-", "")) || 0)));
+  } catch (_) { /* Unavailable or malformed storage: use the built-in seed. */ }
+}
+function saveSession(){
+  try {
+    sessionStorage.setItem(sessionKey, JSON.stringify({version:1, projects, tasks, members, pools, appointments,
+      currentAssistant, currentLevel, currentProjectId, currentTaskId, decisionSeq}));
+    return true;
+  } catch (_) { return false; }
+}
+// Run after each event's synchronous state changes, including inline handlers.
+["click", "change", "input"].forEach(type => document.addEventListener(type, () => queueMicrotask(saveSession), true));
+window.addEventListener("pagehide", saveSession);
+function validWorkdir(value){
+  return !/[<>"|?*\x00-\x1f]/.test(value) && !/:/.test(value.replace(/^[a-z]:[\\/]/i, ""));
+}
+
+/* ---------------- Workspace Mode Switching ---------------- */
+function enterTaskWorkbench(tid){
+  const t = tasks.find(x => x.id === tid);
+  if (!t) { goLauncher(currentProjectId); return; }
+  currentTaskId = t.id;
+  currentProjectId = t.projectId;
+  activeDocTarget = "__parent__";
+  searchQuery = "";
+  $("#searchInput").value = "";
+  docEditMode = false;
+  activeArtId = null;
+  showDocDiff = false;
+  activeMember = null;
+  activeChannel = "all";
+  attachedRefs = [];
+  previewReturnState = null;
+  try { history.replaceState(null, "", "workbench.html?" + new URLSearchParams({project:t.projectId, task:t.id})); } catch (_) {}
+  renderAll();
+  switchView(t.biz[0] === "草稿" ? "doc" : "feed");
 }
 
 /* ---------------- Top Navigation: Project -> Task & Pending Decisions ---------------- */
 function allPendingDecisions(){
   const list = [];
-  tasks.forEach(t => t.decisions.filter(d => !d.done).forEach(d => list.push({ ...d, taskTitle:t.title, projectName:P(t.projectId).name })));
+  tasks.forEach(t => {
+    const p = P(t.projectId);
+    t.decisions.filter(d => !d.done).forEach(d => list.push({ ...d, taskTitle:t.title, projectName:p ? p.name : t.projectId }));
+  });
   return list;
 }
 
 function renderTopNav(){
-  const proj = P(currentProjectId);
   const t = curTask();
-  $("#projName").textContent = proj.name;
-  $("#taskName").textContent = t.title;
-  $("#centerTitle").textContent = `# ${t.title}`;
-  $("#centerId").textContent = t.id;
-  $("#centerMeta").textContent = `· ${t.subtasks.length} 子任务`;
-
-  const pending = allPendingDecisions();
-  const pb = $("#pendingBtn");
-  if (pending.length) {
-    pb.textContent = `待决策 · ${pending.length}`;
-    pb.classList.remove("empty");
-  } else {
-    pb.textContent = "无待决策";
-    pb.classList.add("empty");
-  }
+  $("#projName").textContent = P(currentProjectId)?.name || "收件箱";
+  $("#taskName").textContent = t?.title || "无任务";
+  $("#newTaskBtn").disabled = !!P(currentProjectId)?.archived;
+  $("#centerTitle").textContent = t ? `# ${t.title}` : "暂无任务";
+  $("#centerId").textContent = t?.id || "";
+  $("#centerMeta").textContent = t?.subtasks.length ? `· ${t.subtasks.length} 子任务` : "· 单任务";
+  const count = allPendingDecisions().length;
+  $("#pendingBtn").textContent = `待决策 · ${count}`;
+  $("#pendingBtn").classList.toggle("empty", !count);
+}
+function goLauncher(pid = currentProjectId){
+  saveSession();
+  location.href = "launcher.html?" + new URLSearchParams({project:pid});
 }
 
 function openProjectPop(anchor){
   const pop = $("#projPop");
-  pop.innerHTML = `<div class="pop-lbl">切换项目</div>` + projects.map(p => {
-    const cnt = tasks.filter(t => t.projectId === p.id).length;
-    return `<button class="pop-opt ${p.id===currentProjectId?'on':''}" data-pid="${p.id}">
-      <div class="p-main"><b>${p.name}</b><small class="mono">${p.workdir}</small></div>
-      <span class="pill gray">${cnt}</span>
-    </button>`;
-  }).join("");
+  pop.innerHTML = projects.filter(p => !p.archived || p.id === currentProjectId).map(p =>
+    `<button class="pop-opt ${p.id === currentProjectId ? 'on' : ''}" data-pid="${p.id}"><b>${escHtml(p.name)}</b><span class="pill gray">${tasks.filter(t => t.projectId === p.id).length}</span></button>`
+  ).join("") + '<div class="pop-sep"></div><button class="pop-opt" id="manageProjects">管理项目 →</button>';
   pop.querySelectorAll("[data-pid]").forEach(b => b.onclick = () => {
-    const pid = b.dataset.pid;
-    currentProjectId = pid;
-    const first = tasks.find(t => t.projectId === pid);
-    if (first) selectTask(first.id);
+    const t = tasks.find(t => t.projectId === b.dataset.pid);
+    if (t) enterTaskWorkbench(t.id); else goLauncher(b.dataset.pid);
     closeAllPopovers();
   });
+  $("#manageProjects").onclick = () => goLauncher();
   toggleAnchoredPop(pop, anchor, false);
 }
 
 function openTaskPop(anchor){
   const pop = $("#taskPop");
-  const list = tasks.filter(t => t.projectId === currentProjectId);
+  const proj = P(currentProjectId) || projects[0];
+  const list = tasks.filter(t => t.projectId === proj.id);
   const pendingAll = allPendingDecisions();
-  pop.innerHTML = `<div class="pop-lbl">${P(currentProjectId).name} · 任务</div>` + list.map(t => {
-    const pCnt = t.decisions.filter(d => !d.done).length;
-    return `<button class="pop-opt ${t.id===currentTaskId?'on':''}" data-tid="${t.id}">
-      <div class="p-main"><b>${t.title}</b><small class="mono">${t.id} · ${t.subtasks.length} 子任务</small></div>
-      ${pCnt ? `<span class="pill warn">待决策</span>` : ''}
-    </button>`;
-  }).join("") + (pendingAll.length ? `<div class="pop-lbl">跨项目待处理</div>` + pendingAll.map(d => `
-    <button class="pop-opt" data-jump="${d.taskId}:${d.msgId}">
-      <div class="p-main"><b>${d.title}</b><small>${d.projectName} / ${d.taskTitle}</small></div>
-    </button>`).join("") : "");
-  pop.querySelectorAll("[data-tid]").forEach(b => b.onclick = () => { selectTask(b.dataset.tid); closeAllPopovers(); });
+  pop.innerHTML = `
+    <div class="pop-lbl">${escHtml(proj.name)} · 任务 (${list.length})</div>` +
+    (list.length ? list.map(t => {
+      const pCnt = t.decisions.filter(d => !d.done).length;
+      const biz = taskSummaryBiz(t);
+      return `<button class="pop-opt ${t.id===currentTaskId?'on':''}" data-tid="${t.id}">
+        <div class="p-main"><b>${escHtml(t.title)}</b><small class="mono">${t.id} · ${t.subtasks.length ? t.subtasks.length + ' 子任务' : '单任务'}</small></div>
+        ${pCnt ? `<span class="pill warn">待决策</span>` : `<span class="pill ${biz[1]}">${biz[0]}</span>`}
+      </button>`;
+    }).join("") : `<div style="padding:8px 6px;color:var(--text-muted);font-size:12px">暂无任务</div>`) +
+    (pendingAll.length ? `<div class="pop-lbl">跨项目待处理</div>` + pendingAll.map(d => `
+      <button class="pop-opt" data-jump="${d.taskId}:${d.msgId}">
+        <div class="p-main"><b>${escHtml(d.title)}</b><small>${escHtml(d.projectName)} / ${escHtml(d.taskTitle)}</small></div>
+      </button>`).join("") : "");
+
+  pop.querySelectorAll("[data-tid]").forEach(b => b.onclick = () => { enterTaskWorkbench(b.dataset.tid); closeAllPopovers(); });
   pop.querySelectorAll("[data-jump]").forEach(b => b.onclick = () => {
     const [tid, mid] = b.dataset.jump.split(":");
     jumpToDecision(tid, mid);
@@ -1350,7 +1618,7 @@ function openPendingPop(anchor){
   const pending = allPendingDecisions();
   pop.innerHTML = `<div class="pop-lbl">待管理员拍板</div>` + (pending.length ? pending.map(d => `
     <button class="pop-opt" data-jump="${d.taskId}:${d.msgId}">
-      <div class="p-main"><b>${d.title}</b><small>${d.projectName} · ${d.evidence}</small></div>
+      <div class="p-main"><b>${escHtml(d.title)}</b><small>${escHtml(d.projectName)} · ${escHtml(d.evidence)}</small></div>
     </button>`).join("") : `<div style="padding:10px 8px;color:var(--text-muted);font-size:12px">当前无待决策事项</div>`);
   pop.querySelectorAll("[data-jump]").forEach(b => b.onclick = () => {
     const [tid, mid] = b.dataset.jump.split(":");
@@ -1361,8 +1629,12 @@ function openPendingPop(anchor){
 }
 
 function jumpToDecision(tid, msgId){
-  if (tid !== currentTaskId) selectTask(tid);
+  if (tid !== currentTaskId) enterTaskWorkbench(tid);
   activeMember = null;
+  searchQuery = "";
+  $("#searchInput").value = "";
+  const decision = curTask()?.decisions.find(d => d.msgId === msgId);
+  activeDocTarget = decision?.subtaskId || "__parent__";
   setChannel("all");
   renderMembers();
   switchView("feed");
@@ -1373,20 +1645,6 @@ function jumpToDecision(tid, msgId){
     el.classList.add("pulse");
     setTimeout(() => el.classList.remove("pulse"), 1800);
   }, 40);
-}
-
-function selectTask(tid){
-  const t = tasks.find(x => x.id === tid);
-  if (!t) return;
-  currentTaskId = t.id;
-  currentProjectId = t.projectId;
-  activeSubtaskId = t.subtasks[1]?.id || t.subtasks[0]?.id || null;
-  activeArtId = null;
-  showDocDiff = false;
-  activeMember = null;
-  activeChannel = "all";
-  attachedRefs = [];
-  renderAll();
 }
 
 /* ---------------- Left Panel: Global Members & Quota Pools ---------------- */
@@ -1413,13 +1671,14 @@ function renderAssistantPop(){
     const st = statusMeta[m.status];
     return `<button class="pop-opt ${currentAssistant===m.id?'on':''}" data-am="${m.id}">
       <div class="avatar">${m.short}</div>
-      <div class="p-main"><b>${m.name}</b><small>${m.harness} · ${m.model} · ${st.text}</small></div>
+      <div class="p-main"><b>${escHtml(m.name)}</b><small>${m.harness} · ${m.model} · ${st.text}</small></div>
     </button>`;
   }).join("");
   $("#asstPop").querySelectorAll("[data-am]").forEach(b => b.onclick = () => {
     currentAssistant = b.dataset.am;
     closeAllPopovers();
     renderMembers();
+    saveSession();
     toast(`已移交助理角色给 ${M(currentAssistant).name}`);
   });
 }
@@ -1430,25 +1689,25 @@ function renderMembers(){
     const st = statusMeta[m.status];
     const isAsst = m.id === currentAssistant;
     const roleHtml = isAsst
-      ? `<span class="role asst-trigger" id="asstTrigger" role="button" tabindex="0" title="权限等级与助理切换">助理 · ${currentLevel} ▾</span>`
-      : `<span class="role">${m.role==="助理" ? "待命" : m.role}</span>`;
+      ? `<button class="role asst-trigger" id="asstTrigger" title="权限等级与助理切换">助理 · ${currentLevel} ▾</button>`
+      : `<span class="role">${escHtml(m.role==="助理" ? "待命" : m.role)}</span>`;
     let detailLine = "";
     if (m.status === "working") {
       const stats = [m.progress, m.duration].filter(Boolean).join(" · ");
-      detailLine = `<div class="m-line" title="${m.workSummary}"><span class="m-clip">${m.workSummary}</span>${stats ? `<span class="m-stat mono">${stats}</span>` : ""}</div>`;
+      detailLine = `<div class="m-line" title="${escHtml(m.workSummary)}"><span class="m-clip">${escHtml(m.workSummary)}</span>${stats ? `<span class="m-stat mono">${stats}</span>` : ""}</div>`;
     } else if (m.deliverable) {
-      detailLine = `<div class="m-line" title="${m.deliverable}"><span class="m-clip">${m.deliverable}</span></div>`;
+      detailLine = `<div class="m-line" title="${escHtml(m.deliverable)}"><span class="m-clip">${escHtml(m.deliverable)}</span></div>`;
     }
     return `
-      <button class="member ${activeMember===m.id?'active':''} ${m.status==='offline'?'is-offline':''}" data-m="${m.id}">
-        <div class="avatar">${m.short}</div>
+      <div class="member-wrap"><button class="member ${activeMember===m.id?'active':''} ${m.status==='offline'?'is-offline':''}" data-m="${m.id}">
+        <div class="avatar">${escHtml(m.short)}</div>
         <span class="dot" style="background:${st.dot}"></span>
         <div class="m-body">
-          <div class="m-top"><span class="m-name">${m.name}</span>${roleHtml}</div>
-          <div class="m-state-row"><span class="${st.cls}">${st.text}</span><span class="m-model mono">${m.harness}·${m.model}</span><span class="m-time mono">${m.updatedAt}</span></div>
+          <div class="m-top"><span class="m-name">${escHtml(m.name)}</span>${isAsst ? "" : roleHtml}</div>
+          <div class="m-state-row"><span class="${st.cls}">${st.text}</span><span class="m-model mono">${escHtml(m.harness)}·${escHtml(m.model)}</span><span class="m-time mono">${m.updatedAt}</span></div>
           ${detailLine}
         </div>
-      </button>`;
+      </button>${isAsst ? roleHtml : ""}</div>`;
   }).join("");
   const trig = $("#asstTrigger");
   if (trig) {
@@ -1459,8 +1718,9 @@ function renderMembers(){
     const id = el.dataset.m;
     activeMember = activeMember === id ? null : id;
     renderMembers();
-    renderBoard();
-    if ($("#v-feed").classList.contains("on")) setChannel(activeMember || "all");
+
+      renderBoard();
+      if ($("#v-feed").classList.contains("on")) setChannel(activeMember || "all");
   });
 }
 
@@ -1468,10 +1728,10 @@ function openCalPop(poolId, anchor){
   const p = pools.find(x => x.id === poolId);
   const pop = $("#calPop");
   pop.innerHTML = `
-    <div class="pop-title">校准 · ${p.name} <button class="btn ghost sm" onclick="closeAllPopovers()">✕</button></div>
+    <div class="pop-title">校准 · ${escHtml(p.name)} <button class="btn ghost sm" onclick="closeAllPopovers()">✕</button></div>
     <div class="cal-form">
       <div class="field"><label for="calUsed">已用百分比（%）</label><input id="calUsed" type="number" min="0" max="100" value="${p.used}"></div>
-      <div class="field"><label for="calReset">距离重置</label><input id="calReset" value="${p.resetIn}" placeholder="例如：2h30m"></div>
+      <div class="field"><label for="calReset">距离重置</label><input id="calReset" value="${escHtml(p.resetIn)}" placeholder="例如：2h30m"></div>
       <div class="form-actions"><button class="btn sm primary" id="calSave">保存</button></div>
     </div>`;
   toggleAnchoredPop(pop, anchor, false);
@@ -1488,14 +1748,14 @@ function renderQuota(){
   $("#quotaList").innerHTML = pools.map(p => {
     const barColor = p.used >= 80 ? "var(--warn)" : "var(--primary)";
     return `<div class="quota">
-      <div class="q-head">${p.name}<small>${p.kind}</small></div>
+      <div class="q-head">${escHtml(p.name)}<small>${escHtml(p.kind)}</small></div>
       <div class="bar"><i style="width:${p.used}%;background:${barColor}"></i></div>
       <div class="q-foot">
         <span>已用 ${p.used}%</span>
-        <span>${p.resetIn} 后重置</span>
+        <span>${escHtml(p.resetIn)} 后重置</span>
         <button class="q-cal" data-cal="${p.id}">校准</button>
       </div>
-      <div class="q-who">${p.who}</div>
+      <div class="q-who">${escHtml(poolMembersText(p.id))}</div>
     </div>`;
   }).join("");
   document.querySelectorAll(".q-cal").forEach(b => b.onclick = e => {
@@ -1523,7 +1783,7 @@ function setChannel(ch){
     chip.innerHTML = "";
   } else {
     const m = M(ch);
-    chip.innerHTML = `${m ? m.name : ch} <span>✕</span>`;
+    chip.innerHTML = `${escHtml(m.name)} <span>✕</span>`;
     chip.classList.add("show");
   }
   updatePlaceholder();
@@ -1557,7 +1817,7 @@ function applyFeedVisibility(){
 function renderFeed(){
   const t = curTask();
   const box = $("#feed");
-  if (!t.messages.length) {
+  if (!t || !t.messages.length) {
     box.innerHTML = `<div class="empty-state">暂无协作记录，输入指令或 @成员 开始</div>`;
     return;
   }
@@ -1566,7 +1826,7 @@ function renderFeed(){
       return `<div class="msg me" data-ch="${msg.ch}">
         <div class="me-wrap">
           <div class="bubble">${msg.html}</div>
-          <div class="me-meta"><span>${msg.cmd}</span><span>·</span><time>${msg.time}</time></div>
+          <div class="me-meta"><span>${escHtml(msg.cmd)}</span><span>·</span><time>${msg.time}</time></div>
         </div>
       </div>`;
     }
@@ -1576,29 +1836,46 @@ function renderFeed(){
     if (msg.kind === "decision") {
       const dec = t.decisions.find(d => d.id === msg.decisionId);
       const am = M(msg.author);
+      if (!dec) return "";
       if (dec.done) {
         return `<div class="msg asst" data-ch="${msg.ch}" id="${msg.id}">
           <div class="msg-body">
-            <div class="msg-head"><b>${am.name}</b><span class="pill ok">已处理 · L1</span><time>${msg.time}</time></div>
+            <div class="msg-head"><b>${escHtml(am.name)}</b><span class="pill ok">已处理 · L1</span><time>${msg.time}</time></div>
             <div class="bubble"><div class="decision-card"><div class="d-txt">${dec.resolution}</div></div></div>
+          </div>
+        </div>`;
+      }
+      if (dec.kind === "draft_publish") {
+        return `<div class="msg asst" data-ch="${msg.ch}" id="${msg.id}">
+          <div class="msg-body">
+            <div class="msg-head"><b>${escHtml(am.name)}</b><span class="pill warn">待确认 · ${currentLevel}</span><time>${msg.time}</time></div>
+            <div class="bubble">
+              <div class="decision-card">
+                <div class="decision-row">
+                  <div class="d-txt"><b>${escHtml(dec.title)}</b><div style="color:var(--text-sub);margin-top:2px">${escHtml(dec.evidence)}</div></div>
+                  <button class="btn sm primary" data-dec-pub="${dec.id}">确认发布</button>
+                  <button class="btn sm" data-dec-edit="${dec.id}">编辑文档</button>
+                  <button class="btn sm ghost" data-dec-discard="${dec.id}">放弃</button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>`;
       }
       return `<div class="msg asst" data-ch="${msg.ch}" id="${msg.id}">
         <div class="msg-body">
-          <div class="msg-head"><b>${am.name}</b><span class="pill warn">待确认 · L1</span><time>${msg.time}</time></div>
+          <div class="msg-head"><b>${escHtml(am.name)}</b><span class="pill warn">待确认 · ${currentLevel}</span><time>${msg.time}</time></div>
           <div class="bubble">
-            已汇总评审 <code>S-003</code>（针对 <code>S-002</code>）：
             <div class="decision-card">
               <div class="decision-row">
-                <div class="d-txt"><b>1 项必修：</b><code>lock.acquire</code> 缺少超时保护 · 建议退回 <b>Codex-实现</b> 返工</div>
-                <button class="btn sm danger-solid" data-dec-return="${dec.id}">确认退回返工</button>
-                <button class="btn sm" data-dec-override="${dec.id}">直接验收</button>
+                <div class="d-txt"><b>${escHtml(dec.title)}</b><div style="color:var(--text-sub);margin-top:2px">${escHtml(dec.evidence)}</div></div>
+                <button class="btn sm ${dec.blocking?'danger-solid':''}" data-dec-return="${dec.id}">确认退回返工</button>
+                <button class="btn sm ${dec.blocking?'':'primary'}" data-dec-override="${dec.id}">${dec.blocking ? "直接验收" : "确认验收"}</button>
               </div>
-              <div class="override-box" id="ov-${dec.id}">
+              ${dec.blocking ? `<div class="override-box" id="ov-${dec.id}">
                 <input id="ovInput-${dec.id}" placeholder="存在未修复必修项，请填写直接验收理由…">
                 <button class="btn sm primary" data-dec-accept="${dec.id}">确认验收</button>
-              </div>
+              </div>` : ""}
             </div>
           </div>
         </div>
@@ -1607,7 +1884,7 @@ function renderFeed(){
     const m = M(msg.author);
     return `<div class="msg" data-ch="${msg.ch}">
       <div class="msg-body">
-        <div class="msg-head"><b>${m.name}</b>${msg.pill ? `<span class="pill ${msg.pill[1]}">${msg.pill[0]}</span>` : ""}<time>${msg.time}</time></div>
+        <div class="msg-head"><b>${escHtml(m.name)}</b>${msg.pill ? `<span class="pill ${msg.pill[1]}">${escHtml(msg.pill[0])}</span>` : ""}<time>${msg.time}</time></div>
         <div class="bubble">${msg.html}</div>
       </div>
     </div>`;
@@ -1626,6 +1903,8 @@ function bindFeedActions(){
   document.querySelectorAll("[data-dec-return]").forEach(b => b.onclick = () => resolveDecision(b.dataset.decReturn, "return"));
   document.querySelectorAll("[data-dec-override]").forEach(b => b.onclick = () => {
     const id = b.dataset.decOverride;
+    const dec = curTask().decisions.find(d => d.id === id);
+    if (dec && !dec.blocking) { resolveDecision(id, "accept", "评审通过"); return; }
     const box = $("#ov-" + id);
     box.classList.toggle("open");
     if (box.classList.contains("open")) $("#ovInput-" + id).focus();
@@ -1636,69 +1915,99 @@ function bindFeedActions(){
     if (!reason) { toast("覆盖必修项需填写验收理由"); $("#ovInput-" + id).focus(); return; }
     resolveDecision(id, "accept", reason);
   });
+  document.querySelectorAll("[data-dec-pub]").forEach(b => b.onclick = () => resolveDecision(b.dataset.decPub, "publish"));
+  document.querySelectorAll("[data-dec-discard]").forEach(b => b.onclick = () => resolveDecision(b.dataset.decDiscard, "discard"));
+  document.querySelectorAll("[data-dec-edit]").forEach(b => b.onclick = () => {
+    docEditMode = true;
+    activeArtId = null;
+    switchView("doc");
+  });
 }
 
-// Single-source-of-truth decision sync across Members + Board + Subtasks + Feed + Topbar
+// Generic single-source-of-truth decision sync across all tasks, members, board, and topbar
 function resolveDecision(decId, kind, reason){
   const t = curTask();
+  if (!t) return;
   const dec = t.decisions.find(d => d.id === decId);
   if (!dec || dec.done) return;
-  const now = new Date().toTimeString().slice(0,5);
+  const now = nowHHMM();
   dec.done = true;
+  t.updatedAt = now;
 
-  const stImpl = t.subtasks.find(s => s.id === "T-012.2");
-  const stAcc = t.subtasks.find(s => s.id === "T-012.4");
-  const cw = M("codex_w");
+  const target = dec.subtaskId ? t.subtasks.find(s => s.id === dec.subtaskId) : t;
+  const owner = M(dec.targetOwner || (target ? target.owner : currentAssistant));
 
-  if (kind === "return") {
-    dec.resolution = `已退回 <b>Codex-实现</b> 返工（附 <code>S-003</code>，新 Run R-004）`;
-    if (stImpl) {
-      stImpl.biz = ["待修订", "warn"];
-      stImpl.run = ["运行中", "run"];
-      stImpl.progress.push(`${now} admin 退回返工（S-003），启动 R-004 修复锁超时`);
+  if (kind === "publish") {
+    dec.resolution = `已确认发布至 Git（${escHtml(dec.title)} · ${now}）`;
+    if (target && target.biz[0] === "草稿") {
+      target.biz = ["已发布", "brand"];
+      target.run = ["运行中", "run"];
+      target.rev++;
     }
-    if (stAcc) stAcc.biz = ["等待依赖", "gray"];
-    if (cw) {
-      cw.status = "working";
-      cw.updatedAt = now;
-      cw.workSummary = "T-012.2 修复 lock.acquire 超时保护";
-      cw.progress = "5%";
-      cw.duration = "00:01";
-      cw.act = "工作中 · T-012.2 修复锁超时（5%）";
+    t.messages.push({ kind:"event", ch:owner.id, text:`确认发布 <b>${escHtml(dec.title)}</b>`, ref:`Git · ${now}` });
+    toast("已确认发布，待决策已同步");
+  } else if (kind === "discard") {
+    dec.resolution = `已放弃草稿（${now}）`;
+    toast("已放弃草稿");
+  } else if (kind === "return") {
+    dec.resolution = `已退回 <b>${escHtml(owner.name)}</b> 返工（${escHtml(dec.subtaskId || t.id)} · 新 Run）`;
+    if (target) {
+      target.biz = ["待修订", "warn"];
+      target.run = ["运行中", "run"];
+      target.progress.push(`${now} admin 退回返工（${dec.evidence}）`);
     }
-    t.messages.push({ kind:"event", ch:"codex_w", text:`退回 T-012.2 → <b>Codex-实现</b>（新 Run R-004）`, ref:`<code>S-003</code> · ${now}` });
-    toast("已退回 Codex-实现，三栏状态已同步");
+    const acc = t.subtasks.find(s => s.owner === "me");
+    if (acc) acc.biz = ["等待依赖", "gray"];
+    if (owner && !owner.isMe) {
+      owner.status = "working";
+      owner.updatedAt = now;
+      owner.workSummary = `${dec.subtaskId || t.id} 返工修订`;
+      owner.progress = "5%";
+      owner.duration = "00:01";
+      owner.act = `工作中 · ${dec.subtaskId || t.id} 返工（5%）`;
+    }
+    t.messages.push({ kind:"event", ch:owner.id, text:`退回 ${dec.subtaskId || t.id} → <b>${escHtml(owner.name)}</b>`, ref:now });
+    toast(`已退回 ${owner.name}，三栏状态已同步`);
   } else {
-    dec.resolution = `已记录理由并直接验收 <code>S-002</code>：${reason.replace(/</g,"&lt;")}`;
-    if (stImpl) {
-      stImpl.biz = ["已验收", "ok"];
-      stImpl.progress.push(`${now} admin 覆盖必修项验收：${reason}`);
+    dec.resolution = `已验收 <code>${escHtml(dec.subtaskId || t.id)}</code>${reason ? ` · 理由：${escHtml(reason)}` : ""}`;
+    if (target) {
+      target.biz = ["已验收", "ok"];
+      target.run = ["已退出", "gray"];
+      target.progress.push(`${now} admin 验收通过${reason ? `（${reason}）` : ""}`);
     }
-    if (stAcc) stAcc.biz = ["已验收", "ok"];
-    t.messages.push({ kind:"event", ch:"codex_w", text:`验收 <code>S-002</code> · 理由：${reason.replace(/</g,"&lt;")}`, ref:now });
-    toast("已记录理由并正式验收 S-002");
+    const acc = t.subtasks.find(s => s.owner === "me");
+    if (acc) acc.biz = ["已验收", "ok"];
+    t.messages.push({ kind:"event", ch:owner.id, text:`验收 <code>${escHtml(dec.subtaskId || t.id)}</code>${reason ? ` · ${escHtml(reason)}` : ""}`, ref:now });
+    toast("已完成正式验收");
   }
   renderAll();
 }
 
 function renderSubtasks(){
   const t = curTask();
+  if (!t) { $("#subtaskList").innerHTML = ""; return; }
+  const list = t.subtasks;
+  if (!list.length) {
+    $("#subtaskList").innerHTML = `<div class="empty-state" style="padding:14px 8px">当前为单任务</div>`;
+    return;
+  }
   const sym = s => s.biz[1]==="ok" ? ["var(--ok)","✓"] : s.biz[1]==="warn" ? ["var(--warn)","!"] : s.run[1]==="run" ? ["var(--accent)","●"] : ["var(--text-muted)","○"];
-  $("#subtaskList").innerHTML = t.subtasks.map(s => {
+  $("#subtaskList").innerHTML = list.map(s => {
     const [c, ch] = sym(s);
     const m = M(s.owner);
-    return `<button class="st ${activeSubtaskId===s.id?'active':''}" data-st="${s.id}">
+    return `<button class="st ${activeDocTarget===s.id?'active':''}" data-st="${s.id}">
       <span class="st-ico" style="color:${c}">${ch}</span>
-      <span class="st-name">${s.name}</span>
-      <span class="st-who">${m.name}</span>
+      <span class="st-name">${escHtml(s.name)}</span>
+      <span class="st-who">${escHtml(m.name)}</span>
     </button>`;
   }).join("");
   document.querySelectorAll(".st").forEach(el => el.onclick = () => {
-    activeSubtaskId = el.dataset.st;
+    activeDocTarget = el.dataset.st;
+    docEditMode = false;
     activeArtId = null;
     renderSubtasks();
     if ($("#v-board").classList.contains("on")) {
-      flashCard(activeSubtaskId);
+      flashCard(activeDocTarget);
     } else {
       renderDocView();
       switchView("doc");
@@ -1709,32 +2018,38 @@ function renderSubtasks(){
 function renderBoard(){
   const t = curTask();
   const lanes = $("#lanes");
-  lanes.style.gridTemplateColumns = `repeat(${t.laneNames.length}, minmax(176px, 220px))`;
+  if (!t) return;
+  const items = t.subtasks.length ? t.subtasks : [{ ...t, name:t.title, lane:0, deps:[] }];
+  const lNames = t.subtasks.length ? t.laneNames : ["1 · 单任务执行"];
+  $("#boardSummary").textContent = t.subtasks.length ? `${t.subtasks.length} 个子任务` : `单任务`;
+  lanes.style.gridTemplateColumns = `repeat(${lNames.length}, minmax(176px, 220px))`;
   lanes.querySelectorAll(".lane").forEach(n => n.remove());
-  t.laneNames.forEach((ln, i) => {
+  lNames.forEach((ln, i) => {
     const col = document.createElement("div");
     col.className = "lane";
-    col.innerHTML = `<div class="lane-title">${ln}</div>` + t.subtasks.filter(s => s.lane === i).map(s => {
+    col.innerHTML = `<div class="lane-title">${escHtml(ln)}</div>` + items.filter(s => (s.lane || 0) === i).map(s => {
       const m = M(s.owner);
       const dim = activeMember && activeMember !== s.owner ? "dim" : "";
       const showRun = s.run[1] !== "gray" || (s.biz[1] !== "ok" && s.run[0] !== "—");
-      return `<button class="card ${dim} ${activeSubtaskId===s.id?'hl':''}" id="card-${s.id}" data-cid="${s.id}">
+      const targetKey = t.subtasks.length ? s.id : "__parent__";
+      return `<button class="card ${dim} ${activeDocTarget===targetKey?'hl':''}" id="card-${s.id}" data-cid="${targetKey}">
         <div class="cid mono">${s.id}</div>
-        <h4>${s.name}</h4>
-        <div class="owner"><div class="avatar ${m.isMe?'me':''}">${m.short}</div><b>${m.name}</b><span>${m.model?m.harness+'·'+m.model:''}</span></div>
+        <h4>${escHtml(s.name)}</h4>
+        <div class="owner"><div class="avatar ${m.isMe?'me':''}">${escHtml(m.short)}</div><b>${escHtml(m.name)}</b><span>${m.model ? escHtml(m.harness+'·'+m.model) : ''}</span></div>
         <div class="states">
           <span class="pill ${s.biz[1]}">${s.biz[0]}</span>
           ${showRun ? `<span class="pill ${s.run[1]}">${s.run[0]}</span>` : ""}
-          ${s.note ? `<span class="pill warn">${s.note}</span>` : ""}
+          ${s.note ? `<span class="pill warn">${escHtml(s.note)}</span>` : ""}
         </div>
-        <div class="scope mono" title="${s.scope}">${s.scope}</div>
-        <div class="why">${s.why}</div>
+        <div class="scope mono" title="${escHtml(s.scope)}">${escHtml(s.scope)}</div>
+        <div class="why">${escHtml(s.why)}</div>
       </button>`;
     }).join("");
     lanes.appendChild(col);
   });
   lanes.querySelectorAll(".card").forEach(c => c.onclick = () => {
-    activeSubtaskId = c.dataset.cid;
+    activeDocTarget = c.dataset.cid;
+    docEditMode = false;
     activeArtId = null;
     renderSubtasks();
     renderDocView();
@@ -1746,11 +2061,11 @@ function renderBoard(){
 function drawLinks(){
   const t = curTask();
   const svg = $("#links"), lanes = $("#lanes");
-  if (!lanes || !lanes.offsetWidth) return;
+  if (!t || !lanes || !lanes.offsetWidth) return;
   const box = lanes.getBoundingClientRect();
   const stroke = getComputedStyle(document.documentElement).getPropertyValue("--link-stroke").trim();
   let html = `<defs><marker id="ar" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="${stroke}"/></marker></defs>`;
-  t.subtasks.forEach(s => s.deps.forEach(d => {
+  t.subtasks.forEach(s => (s.deps || []).forEach(d => {
     const a = document.getElementById("card-" + d), b = document.getElementById("card-" + s.id);
     if (!a || !b) return;
     const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
@@ -1774,6 +2089,7 @@ function flashCard(id){
 const icoLabel = { plan:"案", delivery:"交", review:"评", appt:"任" };
 function renderArts(){
   const t = curTask();
+  if (!t) { $("#artList").innerHTML = ""; $("#artCount").textContent = "0"; return; }
   const q = searchQuery.trim().toLowerCase();
   const list = t.arts.filter(a => (artFilter === "all" || a.type === artFilter) && (!q || a.name.toLowerCase().includes(q)));
   $("#artCount").textContent = `${t.arts.length}`;
@@ -1784,93 +2100,311 @@ function renderArts(){
   $("#artList").innerHTML = list.map(a => {
     const m = M(a.by);
     return `<button class="aitem ${activeArtId===a.id?'on':''}" data-a="${a.id}">
-      <div class="aico">${icoLabel[a.type]}</div>
-      <div class="a-body"><div class="a-name">${a.name}</div><div class="a-meta">${m.name} · ${a.time}</div></div>
-      <span class="pill ${a.state[1]}">${a.state[0]}</span>
+      <div class="aico">${icoLabel[a.type] || "文"}</div>
+      <div class="a-body"><div class="a-name">${escHtml(a.name)}</div><div class="a-meta">${escHtml(m.name)} · ${a.time}</div></div>
+      <span class="pill ${a.state[1]}">${escHtml(a.state[0])}</span>
     </button>`;
   }).join("");
   document.querySelectorAll(".aitem").forEach(el => el.onclick = () => openArtifact(el.dataset.a));
 }
 
 function openArtifact(id){
+  if (!activeArtId) {
+    previewReturnState = { edit:docEditMode, scroll:$("#v-doc").scrollTop,
+      fields:[...document.querySelectorAll("#docContainer input, #docContainer textarea, #docContainer select")].map(el => ({id:el.id, value:el.value, checked:el.checked})) };
+  }
   activeArtId = id;
+  docEditMode = false;
   renderArts();
   renderDocView();
   switchView("doc");
 }
 
+/* ---------------- Task Document View (Parent + Subtask Switch, Edit/Publish, Generic Actions) ---------------- */
+function getDocTargetObj(t){
+  if (activeDocTarget === "__parent__" || !t.subtasks.length) return { isParent:true, obj:t };
+  const sub = t.subtasks.find(s => s.id === activeDocTarget);
+  if (sub) return { isParent:false, obj:sub };
+  activeDocTarget = "__parent__";
+  return { isParent:true, obj:t };
+}
+
+function triggerGenericAction(action){
+  const t = curTask();
+  if (!t) return;
+  const { isParent, obj } = getDocTargetObj(t);
+  const now = nowHHMM();
+  const idLabel = obj.id;
+  t.updatedAt = now;
+
+  if (action === "publish") {
+    obj.biz = ["已发布", "brand"];
+    obj.run = ["运行中", "run"];
+    obj.rev++;
+    obj.progress.push(`${now} admin 正式发布并分派给 ${M(obj.owner).name}`);
+    const ow = M(obj.owner);
+    if (ow && !ow.isMe) {
+      ow.status = "working";
+      ow.updatedAt = now;
+      ow.workSummary = `${idLabel} ${isParent ? obj.title : obj.name}`;
+      ow.progress = "0%";
+      ow.duration = "00:01";
+      ow.act = `工作中 · ${idLabel}`;
+    }
+    t.messages.push({ kind:"event", ch:obj.owner, text:`正式发布 ${idLabel} → <b>${escHtml(M(obj.owner).name)}</b>`, ref:`rev ${obj.rev} · ${now}` });
+    toast(`已正式发布 ${idLabel}`);
+  } else if (action === "review") {
+    const revMember = members.find(m => m.id !== obj.owner && m.role === "评审") || members.find(m => m.id !== obj.owner) || members[0];
+    obj.biz = ["评审中", "brand"];
+    obj.progress.push(`${now} admin 发起异构评审（${revMember.name}）`);
+    const did = "dec-" + (++decisionSeq);
+    const mid = "decMsg-" + decisionSeq;
+    t.decisions.push({
+      id:did, kind:"review_gate", msgId:mid, taskId:t.id, subtaskId:isParent ? null : obj.id,
+      targetOwner:obj.owner, blocking:false,
+      title:`${idLabel} 异构评审待裁决（评审人：${revMember.name}）`,
+      evidence:`基于 ${idLabel} rev ${obj.rev} 固定快照`,
+      done:false, resolution:"",
+    });
+    t.messages.push({ kind:"event", ch:revMember.id, text:`发起异构评审 ${idLabel} → <b>${escHtml(revMember.name)}</b>`, ref:`rev ${obj.rev} · ${now}` });
+    t.messages.push({ kind:"decision", id:mid, decisionId:did, ch:currentAssistant, author:currentAssistant, time:now });
+    toast(`已发起评审并汇入待决策`);
+  } else if (action === "accept") {
+    obj.biz = ["已验收", "ok"];
+    obj.run = ["已退出", "gray"];
+    obj.progress.push(`${now} admin 验收通过`);
+    t.messages.push({ kind:"event", ch:obj.owner, text:`验收通过 <code>${idLabel}</code>`, ref:now });
+    toast(`${idLabel} 已验收`);
+  } else if (action === "return") {
+    obj.biz = ["待修订", "warn"];
+    obj.run = ["运行中", "run"];
+    obj.progress.push(`${now} admin 退回返工`);
+    const owner = M(obj.owner);
+    if (!owner.isMe) { owner.status = "working"; owner.updatedAt = now; owner.workSummary = `${idLabel} 返工`; owner.act = `工作中 · ${idLabel} 返工`; }
+    t.messages.push({kind:"event", ch:obj.owner, text:`退回 <code>${idLabel}</code>`, ref:now});
+    toast(`${idLabel} 已退回`);
+  } else if (action === "cancel") {
+    obj.biz = ["已取消", "gray"];
+    obj.run = ["已停止", "gray"];
+    obj.progress.push(`${now} admin 取消任务`);
+    t.messages.push({ kind:"event", ch:obj.owner, text:`取消 <code>${idLabel}</code>`, ref:now });
+    toast(`已取消 ${idLabel}`);
+  }
+  if (["accept", "cancel", "return"].includes(action)) {
+    t.decisions.filter(d => !d.done && (isParent || d.subtaskId === obj.id)).forEach(d => { d.done = true; d.resolution = `已${action === "accept" ? "验收" : action === "cancel" ? "取消" : "退回"} · ${now}`; });
+  }
+  renderAll();
+}
+
 function renderDocView(){
   const t = curTask();
   const el = $("#docContainer");
+  if (!t) { el.innerHTML = `<div class="empty-state">暂无任务文档</div>`; return; }
+
+  // Artifact preview mode
   if (activeArtId) {
     const a = t.arts.find(x => x.id === activeArtId);
     if (a) {
       const m = M(a.by);
-      const backLabel = activeSubtaskId ? `← ${activeSubtaskId}` : "← 任务文档";
+      const backLabel = activeDocTarget === "__parent__" ? `← ${t.id}` : `← ${activeDocTarget}`;
       el.innerHTML = `
         <div class="doc-bar">
-          <button class="btn sm ghost" id="backToTaskDoc">${backLabel}</button>
-          <b>${a.name}</b>
-          <span class="pill ${a.state[1]}">${a.state[0]}</span>
-          ${a.target ? `<span class="pill gray">针对 ${a.target}</span>` : ""}
+          <button class="btn sm ghost" id="backToTaskDoc">${escHtml(backLabel)}</button>
+          <b>${escHtml(a.name)}</b>
+          <span class="pill ${a.state[1]}">${escHtml(a.state[0])}</span>
+          ${a.target ? `<span class="pill gray">针对 ${escHtml(a.target)}</span>` : ""}
           <div class="spacer"></div>
-          <button class="btn sm" onclick="toast('已下载 ${a.name}')">下载</button>
+          <button class="btn sm" onclick="toast('已下载 ${escHtml(a.name)}')">下载</button>
         </div>
         <div class="doc-paper">
-          <div class="front mono">ref: <b>${a.ref}</b> · author: <b>${m.name}</b> · time: <b>${a.time}</b></div>
+          <div class="front mono">ref: <b>${escHtml(a.ref)}</b> · author: <b>${escHtml(m.name)}</b> · time: <b>${a.time}</b></div>
           ${a.md}
         </div>`;
-      $("#backToTaskDoc").onclick = () => { activeArtId = null; renderArts(); renderDocView(); };
+      $("#backToTaskDoc").onclick = () => {
+        activeArtId = null;
+        docEditMode = previewReturnState?.edit || false;
+        renderArts(); renderDocView();
+        previewReturnState?.fields.forEach(field => {
+          const node = field.id ? document.getElementById(field.id) : [...document.querySelectorAll('#docContainer input[type="checkbox"]')].find(el => el.value === field.value);
+          if (node) { node.value = field.value; if (node.type === "checkbox") node.checked = field.checked; }
+        });
+        $("#v-doc").scrollTop = previewReturnState?.scroll || 0;
+        previewReturnState = null;
+      };
       return;
     }
   }
-  const st = t.subtasks.find(s => s.id === activeSubtaskId) || t.subtasks[0];
-  if (!st) { el.innerHTML = `<div class="empty-state">暂无任务文档</div>`; return; }
-  const owner = M(st.owner);
-  const diffHtml = showDocDiff && st.diff ? `
+
+  const { isParent, obj } = getDocTargetObj(t);
+  const proj = P(t.projectId);
+  const owner = M(obj.owner);
+  const titleText = isParent ? obj.title : obj.name;
+  const pendingDec = t.decisions.find(d => !d.done && (isParent ? !d.subtaskId : d.subtaskId === obj.id));
+
+  const selectorHtml = `<select class="doc-select mono" id="docSubSelect" aria-label="选择任务文档">
+    <option value="__parent__" ${isParent?'selected':''}>父任务 · ${t.id} ${escHtml(t.title)}</option>
+    ${t.subtasks.map(x => `<option value="${x.id}" ${!isParent && x.id===obj.id?'selected':''}>${x.id} · ${escHtml(x.name)}</option>`).join("")}
+  </select>`;
+
+  // Edit Mode
+  if (docEditMode) {
+    const otherSubs = isParent ? [] : t.subtasks.filter(s => s.id !== obj.id);
+    const curInputs = (obj.inputs || "").split(/,\s*/).filter(Boolean);
+    el.innerHTML = `
+      <div class="doc-bar">
+        ${selectorHtml}
+        <span class="pill brand">编辑中</span>
+        <div class="spacer"></div>
+        <button class="btn sm ghost" id="cancelDocEdit">取消</button>
+        <button class="btn sm" id="saveDocEdit">${obj.biz[0]==="草稿" ? "保存草稿" : "保存修订"}</button>
+        ${obj.biz[0]==="草稿" ? `<button class="btn sm primary" id="savePublishDoc">保存并发布</button>` : ""}
+      </div>
+      <div class="doc-editor">
+        <div class="field-row">
+          <div class="field"><label for="deTitle">${isParent ? "任务标题" : "子任务名称"}</label><input id="deTitle" value="${escHtml(titleText)}"></div>
+          <div class="field"><label for="deOwner">承办成员</label>
+            <select id="deOwner">
+              ${members.map(m => { const p = PoolOf(m); return `<option value="${m.id}" ${m.id===obj.owner?'selected':''}>${escHtml(m.name)}（余 ${p?100-p.used:0}%）</option>`; }).join("")}
+              <option value="me" ${obj.owner==="me"?'selected':''}>admin</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field"><label for="deAppt">角色任命</label>
+            <select id="deAppt">
+              <option value="—">—</option>
+              ${appointments.map(a => `<option value="${escHtml(a.name)}" ${a.name===obj.appointment?'selected':''}>${escHtml(a.name)} (rev ${a.rev})</option>`).join("")}
+            </select>
+          </div>
+          <div class="field"><label for="deWhy">分派理由</label><input id="deWhy" value="${escHtml(obj.why || '')}"></div>
+        </div>
+        <div class="field"><label for="deScope">修改范围（file_scope）</label><input id="deScope" class="mono" value="${escHtml(obj.scope || '')}"></div>
+        ${!isParent && otherSubs.length ? `<div class="field">
+          <label>前置依赖（deps）</label>
+          <div class="dep-grid" id="deDeps">
+            ${otherSubs.map(s => `<label class="dep-opt"><input type="checkbox" value="${s.id}" ${(obj.deps||[]).includes(s.id)?'checked':''}> <span class="mono">${s.id}</span> ${escHtml(s.name)}</label>`).join("")}
+          </div>
+        </div>` : ""}
+        ${proj && proj.sharedDocs.length ? `<div class="field">
+          <label>项目共享资料（发布时固定当前版本）</label>
+          <div class="dep-grid" id="deProjDocs">
+            ${proj.sharedDocs.map(d => `<label class="dep-opt"><input type="checkbox" value="${escHtml(d.ref)}" ${curInputs.includes(d.ref)?'checked':''}> ${escHtml(d.name)} <span class="mono" style="color:var(--text-muted)">rev ${d.rev}</span></label>`).join("")}
+          </div>
+        </div>` : ""}
+        <div class="field"><label for="deGoal">目标与范围</label><textarea id="deGoal" rows="3">${escHtml(obj.goal || '')}</textarea></div>
+        <div class="field"><label for="deAccept">验收标准（每行一条）</label><textarea id="deAccept" rows="3">${escHtml((obj.accept || []).join("\n"))}</textarea></div>
+      </div>`;
+
+    $("#docSubSelect").onchange = e => { activeDocTarget = e.target.value; docEditMode = false; renderSubtasks(); renderDocView(); };
+    $("#cancelDocEdit").onclick = () => { docEditMode = false; renderDocView(); };
+    // Cycle guard on checkbox toggle
+    el.querySelectorAll("#deDeps input[type=checkbox]").forEach(cb => cb.onchange = () => {
+      if (cb.checked && hasCycle(t.subtasks, obj.id, cb.value)) {
+        cb.checked = false;
+        toast(`存在循环依赖（${obj.id} ↔ ${cb.value}），已拦截`);
+      }
+    });
+    const commitEdit = andPublish => {
+      const nextTitle = $("#deTitle").value.trim();
+      if (!nextTitle) { toast("标题不能为空"); return; }
+      const prevScope = obj.scope;
+      const prevOwner = obj.owner;
+      const prevRev = obj.rev;
+      if (isParent) obj.title = nextTitle; else obj.name = nextTitle;
+      obj.owner = $("#deOwner").value;
+      obj.appointment = $("#deAppt").value;
+      obj.why = $("#deWhy").value.trim() || "管理员指定";
+      obj.scope = $("#deScope").value.trim() || "待定";
+      obj.goal = $("#deGoal").value.trim();
+      obj.accept = $("#deAccept").value.split("\n").map(x => x.trim()).filter(Boolean);
+      if (!isParent && $("#deDeps")) {
+        obj.deps = [...$("#deDeps").querySelectorAll("input:checked")].map(x => x.value);
+      }
+      if ($("#deProjDocs")) {
+        const picked = [...$("#deProjDocs").querySelectorAll("input:checked")].map(x => x.value);
+        if (picked.length) obj.inputs = picked.join(", ");
+      }
+      obj.rev++;
+      obj.specRev++;
+      obj.diff = {
+        from:`rev ${prevRev}`, to:`rev ${obj.rev}`,
+        lines:[
+          ...(prevOwner !== obj.owner ? [["del", `- owner: ${M(prevOwner).name}`], ["add", `+ owner: ${M(obj.owner).name}`]] : []),
+          ...(prevScope !== obj.scope ? [["del", `- file_scope: ${prevScope}`], ["add", `+ file_scope: ${obj.scope}`]] : []),
+          ["add", `+ revision: ${obj.rev} (spec_revision: ${obj.specRev})`],
+        ],
+      };
+      obj.progress.push(`${nowHHMM()} admin 更新文档至 rev ${obj.rev}`);
+      t.updatedAt = nowHHMM();
+      docEditMode = false;
+      if (andPublish) {
+        triggerGenericAction("publish");
+      } else {
+        renderAll();
+        toast(`已保存 rev ${obj.rev}`);
+      }
+    };
+    $("#saveDocEdit").onclick = () => commitEdit(false);
+    const sp = $("#savePublishDoc");
+    if (sp) sp.onclick = () => commitEdit(true);
+    return;
+  }
+
+  // Read Mode
+  const diffHtml = showDocDiff && obj.diff ? `
     <div class="diff-panel">
-      <div class="diff-head"><span class="mono">tasks/${st.id}/task.md</span><span>${st.diff.from} → ${st.diff.to}</span></div>
-      <pre class="mono">${st.diff.lines.map(l => `<span class="l ${l[0]}">${l[1]}</span>`).join("")}</pre>
+      <div class="diff-head"><span class="mono">tasks/${obj.id}/task.md</span><span>${obj.diff.from} → ${obj.diff.to}</span></div>
+      <pre class="mono">${obj.diff.lines.map(l => `<span class="l ${l[0]}">${escHtml(l[1])}</span>`).join("")}</pre>
     </div>` : "";
-  const pendingDec = t.decisions.find(d => !d.done && d.subtaskId === st.id);
+
+  const isDraft = obj.biz[0] === "草稿";
+  const isClosed = obj.biz[0] === "已验收" || obj.biz[0] === "已取消";
 
   el.innerHTML = `
     <div class="doc-bar">
-      <select class="doc-select mono" id="docSubSelect" aria-label="选择子任务文档">
-        ${t.subtasks.map(x => `<option value="${x.id}" ${x.id===st.id?'selected':''}>${x.id} · ${x.name}</option>`).join("")}
-      </select>
-      <span class="pill gray">rev ${st.rev}</span>
-      <span class="pill ${st.biz[1]}">${st.biz[0]}</span>
+      ${selectorHtml}
+      <span class="pill gray">rev ${obj.rev}</span>
+      <span class="pill ${obj.biz[1]}">${obj.biz[0]}</span>
       <div class="spacer"></div>
-      ${st.diff ? `<button class="btn sm ${showDocDiff?'primary':''}" id="toggleDiffBtn">版本对比</button>` : ""}
-      ${pendingDec ? `<button class="btn sm danger-solid" onclick="resolveDecision('${pendingDec.id}','return');switchView('feed')">退回返工</button>` : ""}
+      ${obj.diff ? `<button class="btn sm ${showDocDiff?'primary':''}" id="toggleDiffBtn">版本对比</button>` : ""}
+      <button class="btn sm" id="editDocBtn">编辑</button>
+      ${isDraft ? `<button class="btn sm primary" id="docPublishBtn">正式发布</button>` : ""}
+      ${!isDraft && !isClosed && !pendingDec ? `<button class="btn sm" id="docReviewBtn">发起评审</button><button class="btn sm primary" id="docAcceptBtn">验收</button>` : ""}
+      ${!isDraft && !isClosed ? `<button class="btn sm danger-solid" id="docReturnBtn">退回返工</button>` : ""}
+      ${!isClosed ? `<button class="btn sm ghost" id="docCancelBtn">取消</button>` : ""}
     </div>
     ${diffHtml}
     <div class="doc-paper">
       <div class="front mono">
-        project_id: <b>${t.projectId}</b> · task_id: <b>${st.id}</b> · revision: <b>${st.rev}</b> · spec_revision: <b>${st.specRev}</b><br>
-        owner: <b>${owner.name}</b><span class="lock-tag">🔒</span> · assign_reason: <b>${st.why}</b><br>
-        file_scope: <b>${st.scope}</b><span class="lock-tag">🔒</span><br>
-        business_state: <b>${st.biz[0]}</b><span class="lock-tag">🔒</span> · inputs: <b>${st.inputs}</b> · acceptance: <b>admin</b>
+        project_id: <b>${t.projectId}</b> · task_id: <b>${obj.id}</b> · revision: <b>${obj.rev}</b> · spec_revision: <b>${obj.specRev}</b><br>
+        owner: <b>${escHtml(owner.name)}</b><span class="lock-tag">🔒</span> · appointment: <b>${escHtml(obj.appointment || '—')}</b> · assign_reason: <b>${escHtml(obj.why || '—')}</b><br>
+        file_scope: <b>${escHtml(obj.scope || '—')}</b><span class="lock-tag">🔒</span>${!isParent && obj.deps?.length ? ` · deps: <b>${obj.deps.join(", ")}</b>` : ""}<br>
+        business_state: <b>${obj.biz[0]}</b><span class="lock-tag">🔒</span> · inputs: <b>${escHtml(obj.inputs || '—')}</b> · acceptance: <b>admin</b>
       </div>
-      <h1>${st.name}</h1>
+      <h1>${escHtml(titleText)}</h1>
       <h2>目标与范围</h2>
-      <p>${st.goal}</p>
+      <p>${escHtml(obj.goal || "—")}</p>
       <h2>验收标准</h2>
-      <ul>${st.accept.map(x => `<li>${x}</li>`).join("")}</ul>
-      ${st.decisions?.length ? `<h2>决策记录</h2><ul>${st.decisions.map(x => `<li>${x}</li>`).join("")}</ul>` : ""}
+      <ul>${(obj.accept || ["—"]).map(x => `<li>${escHtml(x)}</li>`).join("")}</ul>
+      ${obj.decisions?.length ? `<h2>决策记录</h2><ul>${obj.decisions.map(x => `<li>${escHtml(typeof x === 'string' ? x : x.title)}</li>`).join("")}</ul>` : ""}
       <h2>进度与交付</h2>
-      <ul>${st.progress.map(x => `<li>${x}</li>`).join("")}</ul>
+      <ul>${(obj.progress || ["—"]).map(x => `<li>${escHtml(x)}</li>`).join("")}</ul>
     </div>`;
 
   $("#docSubSelect").onchange = e => {
-    activeSubtaskId = e.target.value;
+    activeDocTarget = e.target.value;
     showDocDiff = false;
     renderSubtasks();
     renderDocView();
   };
   const dbtn = $("#toggleDiffBtn");
   if (dbtn) dbtn.onclick = () => { showDocDiff = !showDocDiff; renderDocView(); };
+  $("#editDocBtn").onclick = () => { docEditMode = true; renderDocView(); };
+  const pb = $("#docPublishBtn"); if (pb) pb.onclick = () => triggerGenericAction("publish");
+  const rb = $("#docReviewBtn"); if (rb) rb.onclick = () => triggerGenericAction("review");
+  const ab = $("#docAcceptBtn"); if (ab) ab.onclick = () => triggerGenericAction("accept");
+  const retb = $("#docReturnBtn"); if (retb) retb.onclick = () => { if (pendingDec) resolveDecision(pendingDec.id, "return"); else triggerGenericAction("return"); switchView("feed"); };
+  const cb = $("#docCancelBtn"); if (cb) cb.onclick = () => triggerGenericAction("cancel");
 }
 
 function switchView(v){
@@ -1887,26 +2421,32 @@ function switchView(v){
 function toast(t){ const el=$("#toast"); el.textContent=t; el.classList.add("show"); setTimeout(()=>el.classList.remove("show"),1800); }
 
 function renderAll(){
+  saveSession();
   renderTopNav();
   renderMembers();
   renderQuota();
-  renderFeed();
-  renderSubtasks();
-  renderBoard();
-  renderArts();
-  renderDocView();
-  renderRefChips();
-  updatePlaceholder();
+
+    renderFeed();
+    renderSubtasks();
+    renderBoard();
+    renderArts();
+    renderDocView();
+    renderRefChips();
+    updatePlaceholder();
 }
 
 /* ---------------- Smart Scroll + Append ---------------- */
 function isNearBottom(el){ return el.scrollHeight - el.scrollTop - el.clientHeight < 64; }
 function appendMessage(msg){
   const t = curTask();
+  if (!t) return;
   const view = $("#v-feed");
   const stick = isNearBottom(view);
   t.messages.push(msg);
+  saveSession();
+  t.updatedAt = nowHHMM();
   renderFeed();
+  renderTopNav();
   if (stick) {
     view.scrollTop = view.scrollHeight;
     unreadCount = 0;
@@ -1929,7 +2469,7 @@ $("#v-feed").addEventListener("scroll", () => {
 /* ---------------- Fixed Version Ref Picker ---------------- */
 function renderRefChips(){
   $("#refChips").innerHTML = attachedRefs.map((r, i) => `
-    <span class="ref-chip mono">${r.label}<button data-rmref="${i}" aria-label="移除引用">✕</button></span>`).join("");
+    <span class="ref-chip mono">${escHtml(r.label)}<button data-rmref="${i}" aria-label="移除引用">✕</button></span>`).join("");
   document.querySelectorAll("[data-rmref]").forEach(b => b.onclick = () => {
     attachedRefs.splice(Number(b.dataset.rmref), 1);
     renderRefChips();
@@ -1940,14 +2480,15 @@ $("#refBtn").onclick = e => {
   e.stopPropagation();
   const t = curTask();
   const proj = P(currentProjectId);
+  if (!t || !proj) return;
   const pop = $("#refPop");
   const items = [
     ...t.arts.map(a => ({ label:`${a.name} (${a.state[0]})`, ref:a.ref, sub:`${t.id} · 固定交付` })),
-    ...proj.sharedDocs.map(d => ({ label:d.name, ref:d.ref, sub:`${proj.name} · 项目共享` })),
+    ...proj.sharedDocs.map(d => ({ label:`${d.name} (rev ${d.rev})`, ref:d.ref, sub:`${proj.name} · 项目共享` })),
   ];
   pop.innerHTML = `<div class="pop-lbl">引用固定版本</div>` + (items.length ? items.map((it, i) => `
     <button class="pop-opt" data-addref="${i}">
-      <div class="p-main"><b>${it.label}</b><small class="mono">${it.sub}</small></div>
+      <div class="p-main"><b>${escHtml(it.label)}</b><small class="mono">${escHtml(it.sub)}</small></div>
     </button>`).join("") : `<div style="padding:8px;color:var(--text-muted);font-size:12px">暂无可引用文档</div>`);
   pop.querySelectorAll("[data-addref]").forEach(b => b.onclick = () => {
     const it = items[Number(b.dataset.addref)];
@@ -1984,9 +2525,9 @@ function renderSuggest(){
   if (!sugState.open || !sugState.items.length) { closeSuggest(); return; }
   box.innerHTML = sugState.items.map((it, i) => `
     <button class="s-item ${i===sugState.idx?'on':''}" data-si="${i}">
-      <b>${it.title}</b>
+      <b>${escHtml(it.title)}</b>
       <span class="s-right">
-        <small>${it.sub}</small>
+        <small>${escHtml(it.sub)}</small>
         ${it.rem !== undefined ? `<span class="s-quota ${it.rem<=20?'low':''}">余 ${it.rem}%</span>` : ""}
       </span>
     </button>`).join("");
@@ -2012,7 +2553,8 @@ function applySuggest(i){
   closeSuggest();
 }
 
-function updateSuggest(){
+function updateSuggest(event){
+  if (event?.isComposing) return;
   const ta = $("#input");
   const before = ta.value.slice(0, ta.selectionStart);
   const m = before.match(/(?:^|\s)([@/])([^\s@/]*)$/);
@@ -2042,6 +2584,8 @@ function updateSuggest(){
 }
 
 $("#input").addEventListener("input", updateSuggest);
+$("#input").addEventListener("compositionstart", closeSuggest);
+$("#input").addEventListener("compositionend", updateSuggest);
 $("#input").addEventListener("blur", () => setTimeout(closeSuggest, 120));
 $("#input").addEventListener("keydown", e => {
   if (e.isComposing || e.keyCode === 229) return;
@@ -2056,13 +2600,13 @@ $("#input").addEventListener("keydown", e => {
 
 function wakeMember(id){
   const target = M(id);
-  const now = new Date().toTimeString().slice(0,5);
-  appendMessage({ kind:"agent", ch:target.id, author:target.id, pill:["汇报","gray"], time:now, html:`当前状态：${target.act}。` });
+  appendMessage({ kind:"agent", ch:target.id, author:target.id, pill:["汇报","gray"], time:nowHHMM(), html:`当前状态：${escHtml(target.act)}。` });
 }
 
 $("#send").onclick = () => {
+  const t = curTask();
   const raw = $("#input").value.trim();
-  if (!raw) return;
+  if (!raw || !t) return;
   closeSuggest();
 
   const mentioned = members.find(x => raw.includes("@" + x.name));
@@ -2071,63 +2615,130 @@ $("#send").onclick = () => {
   const cmdId = dirHit ? dirHit.id : (target.id === currentAssistant ? "draft" : (/进度|怎么样|好了吗/.test(raw) ? "inquire" : "supplement"));
   const cmdName = directives.find(d => d.id === cmdId).name;
 
-  const esc = raw.replace(/</g, "&lt;").replace(/@([\w\u4e00-\u9fa5-]+)/g, '<span class="mention">@$1</span>');
-  const refsHtml = attachedRefs.length ? `<div class="stats">${attachedRefs.map(r => `<span class="pill gray mono">${r.label}</span>`).join("")}</div>` : "";
-  const displayHtml = (mentioned ? esc : `<span class="mention">@${target.name}</span> ${esc}`) + refsHtml;
-  const now = new Date().toTimeString().slice(0,5);
+  const esc = escHtml(raw).replace(/@([\w\u4e00-\u9fa5-]+)/g, '<span class="mention">@$1</span>');
+  const refsHtml = attachedRefs.length ? `<div class="stats">${attachedRefs.map(r => `<span class="pill gray mono">${escHtml(r.label)}</span>`).join("")}</div>` : "";
+  const displayHtml = (mentioned ? esc : `<span class="mention">@${escHtml(target.name)}</span> ${esc}`) + refsHtml;
+  const now = nowHHMM();
+  const cleanSummary = raw.replace(/@[\w\u4e00-\u9fa5-]+/g, "").replace(/\/[\u4e00-\u9fa5a-z]+/gi, "").trim() || "任务变更草稿";
 
   appendMessage({ kind:"me", ch:target.id, cmd:cmdName, time:now, html:displayHtml });
   $("#input").value = "";
   attachedRefs = [];
   renderRefChips();
 
-  setTimeout(() => {
+  (() => {
     if (cmdId === "inquire") {
-      appendMessage({ kind:"event", ch:target.id, text:`<b>${target.name}</b>：${target.act}`, ref:`<button class="btn sm" onclick="wakeMember('${target.id}');this.disabled=true">唤醒询问</button>` });
+      appendMessage({ kind:"event", ch:target.id, text:`<b>${escHtml(target.name)}</b>：${escHtml(target.act)}`, ref:`<button class="btn sm" onclick="wakeMember('${target.id}');this.disabled=true">唤醒询问</button>` });
     } else if (cmdId === "draft") {
       const am = M(currentAssistant);
-      appendMessage({ kind:"agent", ch:am.id, author:am.id, pill:[`待确认 · ${currentLevel}`,"warn"], time:now,
-        html:`已生成任务变更草稿：<div class="plan-foot" style="margin-top:8px;border-radius:var(--r-sm)"><span class="meta">Draft</span><button class="btn sm" onclick="openNewTaskModal()">编辑</button><button class="btn sm primary" onclick="toast('已发布至 Git')">确认发布</button></div>` });
+      const did = "dec-" + (++decisionSeq);
+      const mid = "decMsg-" + decisionSeq;
+      t.decisions.push({
+        id:did, kind:"draft_publish", msgId:mid, taskId:t.id, subtaskId:activeDocTarget === "__parent__" ? null : activeDocTarget,
+        targetOwner:am.id, blocking:false,
+        title:`发布变更草稿：${cleanSummary.slice(0, 32)}`,
+        evidence:`由 ${am.name} 起草（${currentLevel} 待确认）`,
+        done:false, resolution:"",
+      });
+      appendMessage({ kind:"decision", id:mid, decisionId:did, ch:am.id, author:am.id, time:now });
+      renderTopNav();
+    } else if (cmdId === "cancel") {
+      triggerGenericAction("cancel");
+    } else if (cmdId === "assign") {
+      const { obj } = getDocTargetObj(t);
+      obj.owner = target.id;
+      obj.biz = ["已发布", "brand"];
+      obj.run = ["运行中", "run"];
+      target.status = "working";
+      target.updatedAt = now;
+      target.workSummary = `${obj.id} ${cleanSummary.slice(0, 24)}`;
+      target.progress = "0%";
+      target.duration = "00:01";
+      target.act = `工作中 · ${obj.id}`;
+      appendMessage({ kind:"event", ch:target.id, text:`分配 ${obj.id} → <b>${escHtml(target.name)}</b>`, ref:now });
+      renderAll();
+    } else if (cmdId === "return") {
+      const { obj } = getDocTargetObj(t);
+      obj.biz = ["待修订", "warn"];
+      obj.run = ["运行中", "run"];
+      obj.progress.push(`${now} admin 退回返工：${cleanSummary}`);
+      appendMessage({ kind:"event", ch:target.id, text:`退回 ${obj.id} → <b>${escHtml(target.name)}</b>`, ref:now });
+      renderAll();
     } else {
       appendMessage({ kind:"agent", ch:target.id, author:target.id, pill:["汇报","gray"], time:now, html:`已接收 <b>${cmdName}</b>，处理完成后正式交付。` });
     }
-  }, 340);
+  })();
 };
 
-/* ---------------- Manual New Task Modal (AC-08: Works Without Assistant) ---------------- */
-function openNewTaskModal(){
-  $("#ntProj").innerHTML = projects.map(p => `<option value="${p.id}" ${p.id===currentProjectId?'selected':''}>${p.name}</option>`).join("");
+/* ---------------- Manual New Task Modal (Single Task Default + Fixed Project Doc Inputs) ---------------- */
+function renderNewTaskDocs(pid){
+  const p = P(pid);
+  const field = $("#ntDocsField");
+  const box = $("#ntDocsList");
+  if (!p || !p.sharedDocs.length) { field.style.display = "none"; box.innerHTML = ""; return; }
+  field.style.display = "";
+  box.innerHTML = p.sharedDocs.map(d => `<label class="dep-opt"><input type="checkbox" value="${escHtml(d.ref)}"> ${escHtml(d.name)} <span class="mono" style="color:var(--text-muted)">rev ${d.rev}</span></label>`).join("");
+}
+
+function openNewTaskModal(forcePid){
+  const pid = forcePid || currentProjectId;
+  const activeProjs = projects.filter(p => !p.archived && p.id === pid);
+  if (!activeProjs.length) return;
+  $("#ntProj").innerHTML = activeProjs.map(p => `<option value="${p.id}" ${p.id===pid?'selected':''}>${escHtml(p.name)}</option>`).join("");
   $("#ntOwner").innerHTML = members.map(m => {
     const pool = PoolOf(m);
     const rem = pool ? ` · 余 ${100 - pool.used}%` : "";
-    return `<option value="${m.id}">${m.name}（${m.harness}·${m.model}${rem}）</option>`;
+    return `<option value="${m.id}">${escHtml(m.name)}（${m.harness}·${m.model}${rem}）</option>`;
   }).join("");
+  $("#ntAppt").innerHTML = `<option value="—">—</option>` + appointments.map(a => `<option value="${escHtml(a.name)}">${escHtml(a.name)} (rev ${a.rev})</option>`).join("");
   $("#ntTitle").value = "";
   $("#ntScope").value = "";
+  $("#ntWhy").value = "";
+  $("#ntGoal").value = "";
   $("#ntAccept").value = "";
+  $("#ntAddAccept").checked = false;
+  renderNewTaskDocs($("#ntProj").value);
   $("#newTaskModal").classList.add("open");
   $("#ntTitle").focus();
 }
+
+$("#ntProj").onchange = () => renderNewTaskDocs($("#ntProj").value);
 
 function submitNewTask(publish){
   const title = $("#ntTitle").value.trim();
   if (!title) { toast("请填写任务标题"); $("#ntTitle").focus(); return; }
   const pid = $("#ntProj").value;
   const ownerId = $("#ntOwner").value;
+  const appt = $("#ntAppt").value;
   const scope = $("#ntScope").value.trim() || "待定";
-  const accept = $("#ntAccept").value.trim() || "按交付清单验收";
-  const id = "T-" + String(100 + tasks.length);
-  const now = new Date().toTimeString().slice(0,5);
+  const why = $("#ntWhy").value.trim() || "管理员指定";
+  const goal = $("#ntGoal").value.trim() || title;
+  const accept = $("#ntAccept").value.split("\n").map(x => x.trim()).filter(Boolean);
+  const pickedDocs = [...$("#ntDocsList").querySelectorAll("input:checked")].map(x => x.value);
+  const inputs = pickedDocs.length ? pickedDocs.join(", ") : "—";
+  const addAccept = $("#ntAddAccept").checked;
+  const id = "T-" + String(Math.max(100, ...tasks.map(t => Number(t.id.slice(2)) || 0)) + 1);
+  const now = nowHHMM();
+
+  const subtasks = addAccept ? [
+    {id:`${id}.1`, name:title, owner:ownerId, appointment:appt, lane:0, biz:[publish?"已发布":"草稿", publish?"brand":"gray"], run:[publish?"运行中":"—", publish?"run":"gray"], rev:1, specRev:1, scope, why, deps:[], inputs, goal, accept:accept.length?accept:["按交付清单验收"], progress:[`${now} ${publish?"手动发布并分配":"保存草稿"}`]},
+    {id:`${id}.2`, name:"验收", owner:"me", appointment:"—", lane:1, biz:["待依赖","gray"], run:["—","gray"], rev:1, specRev:1, scope:"冻结版本", why:"admin 验收", deps:[`${id}.1`], inputs:`${id}.1 交付`, goal:"审核交付并验收。", accept:accept.length?accept:["按交付清单验收"], progress:["等待上游交付"]},
+  ] : [];
+
   const newTask = {
     id, projectId:pid, title,
-    laneNames:["1 · 执行","2 · 验收"],
-    subtasks:[
-      {id:`${id}.1`, name:title, owner:ownerId, lane:0, biz:[publish?"已发布":"草稿", publish?"brand":"gray"], run:[publish?"运行中":"—", publish?"run":"gray"], rev:1, specRev:1, scope, why:"管理员手动分派", deps:[], inputs:"—", goal:title, accept:[accept], progress:[`${now} ${publish?"手动发布并分配":"保存草稿"}`]},
-      {id:`${id}.2`, name:"验收", owner:"me", lane:1, biz:["待依赖","gray"], run:["—","gray"], rev:1, specRev:1, scope:"冻结版本", why:"admin 验收", deps:[`${id}.1`], inputs:`${id}.1 交付`, goal:"审核交付并验收。", accept:[accept], progress:["等待上游交付"]},
-    ],
+    owner:ownerId, appointment:appt,
+    biz:[publish?"已发布":"草稿", publish?"brand":"gray"],
+    run:[publish?"运行中":"—", publish?"run":"gray"],
+    rev:1, specRev:1, scope, why, inputs, goal,
+    accept:accept.length ? accept : ["按交付清单验收"],
+    progress:[`${now} ${publish?"手动发布并分配":"保存草稿"}`],
+    updatedAt:now,
+    laneNames:addAccept ? ["1 · 执行","2 · 验收"] : ["1 · 执行"],
+    subtasks,
     arts:[],
     decisions:[],
-    messages: publish ? [{ kind:"event", ch:ownerId, text:`手动发布 ${id}.1 → <b>${M(ownerId).name}</b>`, ref:`${now}` }] : [],
+    messages: publish ? [{ kind:"event", ch:ownerId, text:`手动发布 ${id} → <b>${escHtml(M(ownerId).name)}</b>`, ref:now }] : [],
   };
   tasks.unshift(newTask);
   if (publish) {
@@ -2140,26 +2751,91 @@ function submitNewTask(publish){
     ow.act = `工作中 · ${id} ${title}`;
   }
   $("#newTaskModal").classList.remove("open");
-  selectTask(id);
-  toast(publish ? `已发布 ${id} 并分配给 ${M(ownerId).name}` : `已保存草稿 ${id}`);
+  enterTaskWorkbench(id);
+  if (!publish) switchView("doc");
+  toast(publish ? `已发布 ${id} 并分配给 ${M(ownerId).name}` : `已保存草稿 ${id}，可在任务文档继续编辑发布`);
 }
 
-$("#newTaskBtn").onclick = openNewTaskModal;
-$("#closeNewModal").onclick = () => $("#newTaskModal").classList.remove("open");
-$("#ntSaveDraft").onclick = () => submitNewTask(false);
-$("#ntPublish").onclick = () => submitNewTask(true);
+/* ---------------- Manual Subtask Decomposition Modal ---------------- */
+function openSubtaskModal(){
+  const t = curTask();
+  if (!t) return;
+  if (t.laneNames.length < 2) t.laneNames = ["1 · 方案","2 · 实现","3 · 评审","4 · 验收"];
+  $("#stLane").innerHTML = t.laneNames.map((n, i) => `<option value="${i}">${escHtml(n)}</option>`).join("");
+  $("#stOwner").innerHTML = members.map(m => {
+    const p = PoolOf(m);
+    return `<option value="${m.id}">${escHtml(m.name)}（余 ${p?100-p.used:0}%）</option>`;
+  }).join("") + `<option value="me">admin</option>`;
+  $("#stAppt").innerHTML = `<option value="—">—</option>` + appointments.map(a => `<option value="${escHtml(a.name)}">${escHtml(a.name)}</option>`).join("");
+  $("#stDepsList").innerHTML = t.subtasks.length
+    ? t.subtasks.map(s => `<label class="dep-opt"><input type="checkbox" value="${s.id}"> <span class="mono">${s.id}</span> ${escHtml(s.name)}</label>`).join("")
+    : `<span style="font-size:12px;color:var(--text-muted)">暂无前置子任务</span>`;
+  $("#stName").value = "";
+  $("#stScope").value = "";
+  $("#stWhy").value = "";
+  $("#stGoal").value = "";
+  $("#subtaskModal").classList.add("open");
+  $("#stName").focus();
+}
+
+function submitNewSubtask(publish){
+  const t = curTask();
+  if (!t) return;
+  const name = $("#stName").value.trim();
+  if (!name) { toast("请填写子任务名称"); $("#stName").focus(); return; }
+  const sid = `${t.id}.${t.subtasks.length + 1}`;
+  const deps = [...$("#stDepsList").querySelectorAll("input:checked")].map(x => x.value);
+  if (deps.some(dep => hasCycle(t.subtasks, sid, dep))) { toast("存在循环依赖"); return; }
+  const ownerId = $("#stOwner").value;
+  const now = nowHHMM();
+  t.subtasks.push({
+    id:sid, name, owner:ownerId, appointment:$("#stAppt").value,
+    lane:Number($("#stLane").value) || 0,
+    biz:[publish ? (deps.length ? "待依赖" : "已发布") : "草稿", publish ? (deps.length ? "gray" : "brand") : "gray"],
+    run:[publish && !deps.length ? "运行中" : "—", publish && !deps.length ? "run" : "gray"],
+    rev:1, specRev:1,
+    scope:$("#stScope").value.trim() || "待定",
+    why:$("#stWhy").value.trim() || "管理员手动拆解",
+    deps,
+    inputs:deps.length ? deps.map(d => `${d} 交付`).join(", ") : t.inputs,
+    goal:$("#stGoal").value.trim() || name,
+    accept:["按交付清单验收"],
+    progress:[`${now} admin 手动新增子任务`],
+  });
+  t.updatedAt = now;
+  activeDocTarget = sid;
+  $("#subtaskModal").classList.remove("open");
+  renderAll();
+  toast(`已新增子任务 ${sid}`);
+}
 
 /* ---------------- Global Events & ResizeObserver ---------------- */
+$("#backLauncher").onclick = () => goLauncher();
 $("#projBtn").onclick = e => { e.stopPropagation(); openProjectPop($("#projBtn")); };
 $("#taskBtn").onclick = e => { e.stopPropagation(); openTaskPop($("#taskBtn")); };
 $("#pendingBtn").onclick = e => { e.stopPropagation(); openPendingPop($("#pendingBtn")); };
 $("#closePop").onclick = () => closeAllPopovers();
 
+$("#newTaskBtn").onclick = () => openNewTaskModal();
+$("#closeNewModal").onclick = () => $("#newTaskModal").classList.remove("open");
+$("#ntSaveDraft").onclick = () => submitNewTask(false);
+$("#ntPublish").onclick = () => submitNewTask(true);
+
+$("#addSubtaskBtn").onclick = openSubtaskModal;
+$("#boardAddSubBtn").onclick = openSubtaskModal;
+$("#closeSubModal").onclick = () => $("#subtaskModal").classList.remove("open");
+$("#stSaveDraft").onclick = () => submitNewSubtask(false);
+$("#stPublish").onclick = () => submitNewSubtask(true);
+
+
 document.addEventListener("click", e => {
   if (!e.target.closest(".popover") && !e.target.closest("#asstTrigger")) closeAllPopovers();
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") { closeAllPopovers(); $("#newTaskModal").classList.remove("open"); }
+  if (e.key === "Escape") {
+    closeAllPopovers();
+    ["#newTaskModal","#subtaskModal"].forEach(s => $(s).classList.remove("open"));
+  }
 });
 
 $("#toggleLeft").onclick = () => {
@@ -2184,8 +2860,9 @@ $("#gotoBoard").onclick = () => switchView("board");
 
 $("#searchInput").addEventListener("input", e => {
   searchQuery = e.target.value;
-  applyFeedVisibility();
-  renderArts();
+
+    applyFeedVisibility();
+    renderArts();
 });
 
 if (typeof ResizeObserver !== "undefined") {
@@ -2194,8 +2871,25 @@ if (typeof ResizeObserver !== "undefined") {
 window.addEventListener("resize", () => { if ($("#v-board").classList.contains("on")) drawLinks(); });
 
 /* ---------------- Init ---------------- */
+restoreSession();
+const route = new URLSearchParams(location.search);
+const routeTask = tasks.find(t => t.id === route.get("task"));
+const routeProject = projects.find(p => p.id === route.get("project"));
+if (routeTask) {
+  currentTaskId = routeTask.id;
+  currentProjectId = routeTask.projectId;
+} else if (routeProject) {
+  currentProjectId = routeProject.id;
+  currentTaskId = tasks.find(t => t.projectId === currentProjectId)?.id || null;
+} else if (curTask()) currentProjectId = curTask().projectId;
+activeDocTarget = curTask()?.subtasks.some(s => s.id === route.get("sub")) ? route.get("sub") : "__parent__";
+if (!curTask()) goLauncher();
+
 applyThemeMode(document.documentElement.getAttribute("data-theme-mode") || "system");
 renderAll();
+if (route.get("sub") && activeDocTarget !== "__parent__") switchView("doc");
+else if (curTask()?.biz[0] === "草稿") switchView("doc");
+if (route.get("decision") && curTask()?.decisions.some(d => d.msgId === route.get("decision"))) jumpToDecision(currentTaskId, route.get("decision"));
 </script>
 </body>
 </html>
