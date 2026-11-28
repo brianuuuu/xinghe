@@ -4,6 +4,7 @@ document_type: task
 project_id: "{{project_id}}"
 task_id: "{{task_id}}"
 parent_task_id: "{{parent_task_id}}"
+depends_on: []
 revision: 1
 kind: execute
 owner_member_id: "{{owner_member_uuid}}"
@@ -14,7 +15,7 @@ appointment_ref:
   commit_id: "{{appointment_commit}}"
   path: "appointments/{{appointment_id}}.md"
 file_scope:
-  - "{{file_or_dir_pattern}}"
+  - "src/module/file.go"
 spec_revision: 1
 business_state: published
 inputs: []
@@ -32,6 +33,8 @@ acceptance_owner: admin
 
 ## 流程、约束与决策
 - 严格限定修改在 `file_scope` 范围内；范围变更须由管理员发布新约定版本。
+- `file_scope` 仅含代码根目录下机器可校验的相对路径或限定 glob；按实际任务替换示例，不填自然语言、绝对路径或越界路径。
+- `depends_on` 填前序任务 ID；普通执行须前序 `accepted`，L1 下依赖满足仅标记可分配。
 
 ## 进度
 - 待领取执行。
