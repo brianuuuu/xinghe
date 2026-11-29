@@ -45,6 +45,8 @@ P0-2 本次实机记录：Go `go1.27.4 windows/amd64`，`CGO_ENABLED=0`，`GOTOO
 
 P0-4 已实现（2026-11-29）：`store.DB` 实现附录 B 的 `TxStore`、`OutboxStore`，仓储仅在回调期间有效；写事务内执行 principal 隔离的幂等门禁、期望版本核查、任务租约/无任务助理 fencing，并汇总提交结果。`store.NewObjectStore(dataDir)` 使用同卷临时文件、SHA-256 校验和不覆盖原子落位；Windows 使用 `MoveFileEx(MOVEFILE_WRITE_THROUGH)`，POSIX 使用硬链接发布及目录同步。`docflow.NewService(tx, objects)` 提供 `SaveTaskDraft`、`PublishManualTask`、`ReadRevision`、`ReadTask`，附件 I/O 在事务前完成。草稿保存的 `TaskDraft.Version` 表示目标新版本（创建为 1）；关联发布使用 `DraftID + DraftVersion` CAS，任务 ID 与正式版本 ID 在事务内生成。非文档版本通过 `VersionExpectation.Target/Version` 表达，`Version=0` 要求目标尚不存在；草稿只读查询使用 `AuthorityQuery.TaskDraftID`。完整 YAML 受控分区编辑仍属 P1-1。
 
+P0-5 实现记录（2026-11-30）：`runtime.NewAdapter(harness, pm)` 提供 Codex / Antigravity 适配器，其他 Harness 返回 `unsupported_capability`。`ProcessManager` 原生启动、并发 drain、上下文取消和 `StopTree` 共用 Windows Job Object；`Wait` 等待主进程与整棵树结束，单流超过 8 MiB 继续 drain 并返回 `payload_too_large`，`Forget` 仅释放已确认停止的结果。`NormalizeResult` 校验调用方提供的协议 `CLIOutput.ResultJSON`，不会把厂商 stdout 自动当成交付，也不会持久化对象或授予权限；文件回收与对象验证继续由 P1 完成。Windows 自举测试覆盖三级子孙强杀、中文空格目录、长 stdin、双流、凭据及非标准句柄隔离。主机侧实测 `XINGHE_LIVE_CLI_TEST=1` 通过：`codex`（`codex-cli 0.172.0`，解析原生 `node.exe + codex.js` 入口，`SupportsSchema=true`、`SupportsStdin=true`）Probe 与短只读调用实机通过；本机尚未安装 `agy`（日志显式跳过，待安装 `agy` 后补跑双 CLI 勾选）。
+
 P0-4 实机验证：Go `go1.27.4 windows/amd64`、`GOTOOLCHAIN=local`、`CGO_ENABLED=0` 下，`go build ./...`、`go vet ./...`、`go test -v -count=1 ./internal/store/... ./internal/docflow/...`、`go test -count=1 ./...` 全部通过，包含 19 条 DAG 门禁。新增数据库测试使用独立临时目录并保留数据库，日志记录位置，不自动删库；没有修改初始迁移或新增删除路径。
 
 任务包中的新路径是计划交付位置，不表示已有文件；每包同时交付对应目录的 `*_test.go` 或前端测试。P0-4 的事务提交必须包含 changes、幂等结果和 outbox，并验证 exporter/sse/runtime_wakeup 三个独立 CAS 连续水位；失败整体回滚。删除拒绝测试仅在明确审批的隔离测试对象上执行，不对运行库试删，也不自动清理数据库。
