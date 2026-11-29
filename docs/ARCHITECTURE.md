@@ -25,7 +25,7 @@
 | 07 | **业务目录零 Git 分支两态模型** | 仅区分「无 `workdir`」与「有 `workdir`」；有目录统一执行冻结过滤（含 `.gitignore` 纯文件过滤）+ 重叠路径单写锁 + `W0 → W1` 快照 |
 | 08 | **YAML 序列化与受控分区** | 正式文档头部由 Go YAML 序列化器生成；`task.md` 按规格区/摘要区分权维护，成员永不直接写回 `task.md` |
 | 09 | **受信任本地 CLI 与首版强认证** | 原生 Windows 不承诺超出 OS 能力的物理沙箱，但首版即强制管理员独立会话凭据 + `Host`/`Origin`/CSRF 校验，管理员凭据不进成员进程 |
-| 10 | **删库审批与技术基线** | 严格遵循 `AGENTS.md` 数据库删除审批红线；后端 Go 1.20 + 优先纯 Go 无 CGO SQLite 驱动，前端 React + strict TypeScript + 原生浅/深主题 Token |
+| 10 | **删库审批与技术基线** | 严格遵循 `AGENTS.md` 数据库删除审批红线；后端 Go 1.26 + 优先纯 Go 无 CGO SQLite 驱动，前端 React + strict TypeScript + 原生浅/深主题 Token |
 
 ### 1.2 核心发布与回传主链
 
@@ -119,7 +119,7 @@ Launcher / Workbench ──(HTTP JSON + 幂等键)──▶ server ──▶ doc
 
 | 维度 | 架构约定 |
 |---|---|
-| **驱动选型** | 优先纯 Go 无 CGO 驱动（`modernc.org/sqlite`）；要求 Go 工具链兼容、Windows 无 CGO 构建及 Backup API 可用，内嵌 SQLite 源码身份须包含官方 WAL-reset 修复（3.51.3+ 或回补版 3.44.6/3.50.7）；兼容版本未含修复不得放行，不降级持久性或擅换 CGO |
+| **驱动选型** | 优先纯 Go 无 CGO 驱动（`modernc.org/sqlite`）；Go 1.26 基线，要求 Go 工具链兼容、Windows 无 CGO 构建及 Backup API 可用，内嵌 SQLite 源码身份须包含官方 WAL-reset 修复（3.51.3+ 或回补版 3.44.6/3.50.7）；兼容版本未含修复不得放行，不降级持久性或擅换 CGO |
 | **逐连接设置** | 每个新建连接入池前强制校验：`journal_mode=WAL`、`synchronous=FULL`、`foreign_keys=ON`、`busy_timeout=5000` |
 | **事务与部署红线** | 单服务单写入口，短 `BEGIN IMMEDIATE` 事务；严禁将运行库放入网盘同步目录或网络共享；WAL/SHM 不得作为可忽略临时文件丢弃 |
 | **删除审批红线** | 除 `project_bindings` 解绑经管理员显式审批删除单行外，其余移除/停用/撤销/丢弃均采用状态或归档字段更新，**绝无自动 `DELETE`/`TRUNCATE`/`DROP`** |

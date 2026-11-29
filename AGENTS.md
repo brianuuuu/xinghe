@@ -69,7 +69,7 @@
 ```text
 xinghe/
 ├── cmd/            # Go 主程序入口（cmd/xinghe）
-├── internal/       # Go 核心业务模块（当前 go 1.20：domain / star / assistant / member / docflow / store / runtime / server）
+├── internal/       # Go 核心业务模块（当前 go 1.26：domain / star / assistant / member / docflow / store / runtime / server）
 ├── web/            # React + TypeScript 桌面 Web 工作台前端（Vite）
 ├── templates/      # 角色、任命、任务与评审默认 Markdown 模板
 ├── scripts/        # 辅助脚本（如环境检测脚本 check-env.ps1）

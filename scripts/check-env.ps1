@@ -3,8 +3,18 @@ $ErrorActionPreference = "Continue"
 
 Write-Host "=== Xinghe P0 Local Environment Check ===" -ForegroundColor Cyan
 
+$goPath = "D:\env\go1.27.4\bin\go.exe"
+if (Test-Path -LiteralPath $goPath) {
+    $env:PATH = "D:\env\go1.27.4\bin;$env:PATH"
+} else {
+    $goPath = "go"
+}
+$env:GOTOOLCHAIN = "local"
+$env:CGO_ENABLED = "0"
+$env:GOCACHE = Join-Path $env:TEMP "xinghe-go-cache"
+
 $tools = @(
-    @{ Name = "go";     Args = @("version") },
+    @{ Name = $goPath;     Args = @("version") },
     @{ Name = "git";    Args = @("--version") },
     @{ Name = "node";   Args = @("-v") },
     @{ Name = "npm";    Args = @("-v") },
