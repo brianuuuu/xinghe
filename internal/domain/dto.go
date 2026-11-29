@@ -1,0 +1,390 @@
+package domain
+
+import "time"
+
+// IDs are opaque server-generated identities, not paths or mutable names.
+type ProjectID string
+type TaskID string
+type TaskDraftID string
+type RevisionID string
+type SubmissionID string
+type RunID string
+type MemberID string
+type RoleID string
+type AppointmentID string
+type QuotaPoolID string
+type MessageID string
+type DecisionID string
+type ChangeID string
+type AuditID string
+type SessionID string
+type PrincipalID string
+
+type ObjectRef struct {
+	SHA256    string
+	Size      int64
+	MediaType string
+}
+type ObjectExpectation struct {
+	SHA256    string
+	Size      int64
+	MediaType string
+}
+
+// FixedRef identifies immutable input material; exactly one identity is selected.
+type FixedRef struct {
+	RevisionID   RevisionID
+	SubmissionID SubmissionID
+	ObjectHash   string
+}
+type VersionExpectation struct {
+	DocType         DocType
+	DocID           string
+	RevisionID      RevisionID
+	CurrentRevision int64
+	SpecRevision    int64
+	SubmissionID    SubmissionID
+}
+
+// Fence carries task lease fencing or taskless assistant authorization fencing.
+// Taskless assistant drafts use PolicyVersion, AuthorizationChangeID and ServiceGeneration.
+type Fence struct {
+	PolicyVersion         int64
+	AuthorizationChangeID ChangeID
+	TaskID                TaskID
+	RunID                 RunID
+	MemberID              MemberID
+	TaskRevisionID        RevisionID
+	SpecRevision          int64
+	AppointmentRevisionID RevisionID
+	LeaseEpoch            int64
+	ServiceGeneration     int64
+	InputRefs             []FixedRef
+	TargetSubmissionID    SubmissionID
+	BindingVersion        int64
+}
+
+// PermissionSnapshot is trusted server context, never accepted from a Candidate.
+// The transaction must recheck it against current authority.
+type PermissionSnapshot struct {
+	PrincipalID       PrincipalID
+	SessionID         SessionID
+	IsAdmin           bool
+	ServiceGeneration int64
+	ExpiresAt         time.Time
+}
+type CommandContext struct {
+	PrincipalID      PrincipalID
+	Permissions      PermissionSnapshot
+	IdempotencyKey   string
+	RequestSHA256    string
+	ExpectedVersions []VersionExpectation
+}
+type CommitResult struct {
+	ChangeID     ChangeID
+	RevisionIDs  []RevisionID
+	SubmissionID SubmissionID
+	OutboxSeq    int64
+}
+type CheckResult struct{ Name, Status, Evidence string }
+type ArtifactRef struct {
+	Path   string
+	Object ObjectRef
+}
+type FilterPolicy struct {
+	Mode           string
+	BindingVersion int64
+	ExcludeRules   []string
+	GitignoreRefs  []ArtifactRef
+	MaxFiles       int64
+	MaxFileBytes   int64
+	MaxTotalBytes  int64
+	MaxDuration    time.Duration
+}
+
+// Candidate contains untrusted output plus adapter-collected evidence, never
+// principal, permissions, authorization keys, or administrator confirmation.
+type Candidate struct {
+	SchemaVersion         int
+	RunID                 RunID
+	TaskID                TaskID
+	MemberID              MemberID
+	TaskRevisionID        RevisionID
+	SpecRevision          int64
+	AppointmentRevisionID RevisionID
+	LeaseEpoch            int64
+	ServiceGeneration     int64
+	InputRefs             []FixedRef
+	TargetSubmissionID    SubmissionID
+	BindingVersion        int64
+	Outcome               SubmissionOutcome
+	Report                ArtifactRef
+	Artifacts             []ArtifactRef
+	Summary               string
+	Checks                []CheckResult
+	BlockReason           string
+	BlockEvidenceRefs     []FixedRef
+	FilterPolicy          FilterPolicy
+	BaseSnapshotHash      string
+	ResultSnapshotHash    string
+	PatchObjectHash       string
+	ObservedGitHead       string
+	ExitCode              *int
+	ProcessTreeStopped    bool
+}
+type CLIConfig struct {
+	Harness       Harness
+	Executable    string
+	Args          []string
+	Model         string
+	CredentialRef string
+}
+type CLICapabilities struct {
+	Harness          Harness
+	Version          string
+	NativeExecutable string
+	NativeArgs       []string
+	Models           []string
+	SupportsSchema   bool
+	SupportsStdin    bool
+}
+type RunSpec struct {
+	RunID        RunID
+	Purpose      RunPurpose
+	Fence        Fence
+	CLI          CLIConfig
+	DraftDir     string
+	Workdir      string
+	ReadOnly     bool
+	ContextRefs  []FixedRef
+	FileScope    []string
+	FilterPolicy FilterPolicy
+}
+
+// CreationTime and JobID prevent PID-reuse from identifying the wrong process.
+type ProcessHandle struct {
+	PID               int
+	CreationTime      time.Time
+	JobID             string
+	NativeExecutable  string
+	ServiceGeneration int64
+}
+
+// ConfirmedStopped=false requires unknown state and retention of directory locks.
+type StopResult struct {
+	ConfirmedStopped bool
+	ExitCode         *int
+	Reason           string
+}
+type CLIOutput struct {
+	Stdout     []byte
+	Stderr     []byte
+	ResultJSON []byte
+	ExitCode   *int
+	Process    ProcessHandle
+	Stop       StopResult
+}
+type Task struct {
+	ID                    TaskID
+	ProjectID             ProjectID
+	ParentTaskID          TaskID
+	Kind                  TaskKind
+	Title                 string
+	OwnerMemberID         MemberID
+	AppointmentRevisionID RevisionID
+	BusinessState         BusinessState
+	CurrentRevisionID     RevisionID
+	CurrentRevision       int64
+	SpecRevision          int64
+	DependsOn             []TaskID
+	FileScope             []string
+	Inputs                []FixedRef
+	TargetSubmissionID    SubmissionID
+	ActiveSubmissionID    SubmissionID
+	ClarificationPending  bool
+	BlockReason           string
+	BlockEvidenceRefs     []FixedRef
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+}
+
+// RevisionContent is a named union of document content, not an arbitrary JSON write.
+type RevisionContent struct {
+	Project     *Project
+	ProjectDoc  *ProjectDoc
+	Role        *Role
+	Appointment *Appointment
+	Task        *TaskDocument
+	Report      *ReportDocument
+}
+type TaskDocument struct {
+	Task               Task
+	Goal               string
+	AssignmentReason   string
+	AcceptanceCriteria []string
+	Summary            string
+}
+type ReportDocument struct {
+	TaskID    TaskID
+	RunID     RunID
+	Outcome   SubmissionOutcome
+	Summary   string
+	Checks    []CheckResult
+	Artifacts []ArtifactRef
+}
+type Revision struct {
+	ID               RevisionID
+	DocType          DocType
+	DocID            string
+	RevNum           int64
+	Structured       RevisionContent
+	RawMarkdown      string
+	ContentSHA256    string
+	ParentRevisionID RevisionID
+	SpecRevision     int64
+	ChangeID         ChangeID
+	CreatedAt        time.Time
+}
+type Submission struct {
+	ID                    SubmissionID
+	TaskID                TaskID
+	TaskRevisionID        RevisionID
+	SpecRevision          int64
+	AppointmentRevisionID RevisionID
+	RunID                 RunID
+	MemberID              MemberID
+	LeaseEpoch            int64
+	Outcome               SubmissionOutcome
+	InputRefs             []FixedRef
+	ReportRevisionID      RevisionID
+	ArtifactRefs          []ArtifactRef
+	FilterPolicy          FilterPolicy
+	BaseSnapshotHash      string
+	ResultSnapshotHash    string
+	PatchObjectHash       string
+	ObservedGitHead       string
+	SubmittedBy           PrincipalID
+	ChangeID              ChangeID
+	CreatedAt             time.Time
+}
+type Run struct {
+	ID                    RunID
+	TaskID                TaskID
+	MemberID              MemberID
+	Purpose               RunPurpose
+	State                 RunState
+	AuthorizationChangeID ChangeID
+	AuthorizationKey      string
+	TaskRevisionID        RevisionID
+	SpecRevision          int64
+	AppointmentRevisionID RevisionID
+	LeaseEpoch            int64
+	ServiceGeneration     int64
+	ContextRefs           []FixedRef
+	FilterPolicy          FilterPolicy
+	BaseSnapshotHash      string
+	ResultSnapshotHash    string
+	ProcessIdentity       *ProcessHandle
+	StopRequestedAt       *time.Time
+	ExitCode              *int
+	LastErrorCode         ErrorCode
+	CreatedAt             time.Time
+	StartedAt             *time.Time
+	EndedAt               *time.Time
+}
+type Change struct {
+	ID            ChangeID
+	PrincipalID   PrincipalID
+	Action        string
+	EntityType    DocType
+	EntityID      string
+	BeforeRefs    []FixedRef
+	AfterRefs     []FixedRef
+	Reason        string
+	RequestSHA256 string
+	CreatedAt     time.Time
+}
+type OutboxPayload struct {
+	ChangeID          ChangeID
+	RevisionID        RevisionID
+	SubmissionID      SubmissionID
+	RunID             RunID
+	AuditID           AuditID
+	ServiceGeneration int64
+	Revision          int64
+}
+type OutboxEvent struct {
+	Seq           int64
+	CauseID       string
+	Topic         OutboxTopic
+	EventType     string
+	AggregateType string
+	AggregateID   string
+	Payload       OutboxPayload
+	CreatedAt     time.Time
+}
+type AuthorityQuery struct {
+	PrincipalID   PrincipalID
+	SessionID     SessionID
+	TaskID        TaskID
+	RunID         RunID
+	MemberID      MemberID
+	AppointmentID AppointmentID
+	DecisionID    DecisionID
+}
+type AuthoritySnapshot struct {
+	Permissions     PermissionSnapshot
+	Task            *Task
+	Run             *Run
+	Member          *Member
+	Appointment     *Appointment
+	AssistantPolicy AssistantPolicy
+	Decision        *AssistantDraft
+	Lease           *Lease
+	Binding         *ProjectBinding
+	QuotaPool       *QuotaPool
+	ReadAtSeq       int64
+}
+
+type ListKind string
+
+const (
+	ListProjects    ListKind = "projects"
+	ListTasks       ListKind = "tasks"
+	ListRevisions   ListKind = "revisions"
+	ListSubmissions ListKind = "submissions"
+	ListRuns        ListKind = "runs"
+	ListMembers     ListKind = "members"
+	ListMessages    ListKind = "messages"
+	ListDecisions   ListKind = "decisions"
+)
+
+func (v ListKind) Valid() bool {
+	switch v {
+	case ListProjects, ListTasks, ListRevisions, ListSubmissions, ListRuns, ListMembers, ListMessages, ListDecisions:
+		return true
+	}
+	return false
+}
+
+type ListQuery struct {
+	Kind          ListKind
+	ProjectID     ProjectID
+	TaskID        TaskID
+	MemberID      MemberID
+	BusinessState BusinessState
+	Cursor        string
+	Limit         int
+}
+type Page struct {
+	Projects    []Project
+	Tasks       []Task
+	Revisions   []Revision
+	Submissions []Submission
+	Runs        []Run
+	Members     []Member
+	Messages    []Message
+	Decisions   []AssistantDraft
+	NextCursor  string
+	ReadAtSeq   int64
+}
