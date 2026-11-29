@@ -1,0 +1,2 @@
+# Migration checksums cover raw bytes; keep them stable across OS checkouts.
+internal/store/migrations/*.sql text eol=lf
