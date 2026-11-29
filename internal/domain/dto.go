@@ -38,6 +38,9 @@ type FixedRef struct {
 	ObjectHash   string
 }
 type VersionExpectation struct {
+	// Target selects non-document versioned entities; empty uses DocType/DocID.
+	Target          VersionTarget
+	Version         int64
 	DocType         DocType
 	DocID           string
 	RevisionID      RevisionID
@@ -45,6 +48,17 @@ type VersionExpectation struct {
 	SpecRevision    int64
 	SubmissionID    SubmissionID
 }
+
+type VersionTarget string
+
+const (
+	VersionTaskDraft       VersionTarget = "task_draft"
+	VersionProjectBinding  VersionTarget = "project_binding"
+	VersionMember          VersionTarget = "member"
+	VersionQuotaPool       VersionTarget = "quota_pool"
+	VersionAssistantPolicy VersionTarget = "assistant_policy"
+	VersionAssistantDraft  VersionTarget = "assistant_draft"
+)
 
 // Fence carries task lease fencing or taskless assistant authorization fencing.
 // Taskless assistant drafts use PolicyVersion, AuthorizationChangeID and ServiceGeneration.
@@ -324,6 +338,7 @@ type OutboxEvent struct {
 	CreatedAt     time.Time
 }
 type AuthorityQuery struct {
+	TaskDraftID   TaskDraftID
 	PrincipalID   PrincipalID
 	SessionID     SessionID
 	TaskID        TaskID
@@ -333,6 +348,7 @@ type AuthorityQuery struct {
 	DecisionID    DecisionID
 }
 type AuthoritySnapshot struct {
+	TaskDraft       *TaskDraft
 	Permissions     PermissionSnapshot
 	Task            *Task
 	Run             *Run

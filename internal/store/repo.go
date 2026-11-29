@@ -1,0 +1,302 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"reflect"
+	"time"
+
+	"github.com/brianuuuu/xinghe/internal/domain"
+)
+
+type readRepository struct {
+	ctx    context.Context
+	q      queryer
+	active bool
+}
+type repository struct {
+	readRepository
+	c       *sql.Conn
+	result  domain.CommitResult
+	failure error
+}
+
+func (r *readRepository) Task(id domain.TaskID) (v domain.Task, err error) {
+	err = r.load(taskRecord(&v), id)
+	return
+}
+func (r *readRepository) Revision(id domain.RevisionID) (v domain.Revision, err error) {
+	err = r.load(revisionRecord(&v), id)
+	return
+}
+func (r *readRepository) Submission(id domain.SubmissionID) (v domain.Submission, err error) {
+	err = r.load(submissionRecord(&v), id)
+	return
+}
+func (r *readRepository) Run(id domain.RunID) (v domain.Run, err error) {
+	err = r.load(runRecord(&v), id)
+	return
+}
+func optionalRecord(err error) error {
+	var e *domain.AppError
+	if errors.As(err, &e) && e.Code == domain.ErrNotFound {
+		return nil
+	}
+	return err
+}
+func (r *readRepository) Authority(q domain.AuthorityQuery) (a domain.AuthoritySnapshot, err error) {
+	if !r.active {
+		return a, problem(domain.ErrInvalidRequest, "repository expired")
+	}
+	if err = r.load(assistantPolicyRecord(&a.AssistantPolicy), 1); err != nil {
+		return
+	}
+	if q.TaskDraftID != "" {
+		v := domain.TaskDraft{}
+		if e := r.load(taskDraftRecord(&v), q.TaskDraftID); e != nil {
+			return a, e
+		}
+		a.TaskDraft = &v
+	}
+	if err = r.q.QueryRowContext(r.ctx, "SELECT coalesce(max(seq),0) FROM outbox_events").Scan(&a.ReadAtSeq); err != nil {
+		return a, readError(err)
+	}
+	if q.TaskID != "" {
+		v, e := r.Task(q.TaskID)
+		if e != nil {
+			return a, e
+		}
+		a.Task = &v
+		l := domain.Lease{}
+		if e = r.load(leaseRecord(&l), q.TaskID); e == nil {
+			a.Lease = &l
+		} else if optionalRecord(e) != nil {
+			return a, e
+		}
+		b := domain.ProjectBinding{}
+		if e = r.load(projectBindingRecord(&b), v.ProjectID); e == nil {
+			a.Binding = &b
+		} else if optionalRecord(e) != nil {
+			return a, e
+		}
+	}
+	if q.RunID != "" {
+		v, e := r.Run(q.RunID)
+		if e != nil {
+			return a, e
+		}
+		a.Run = &v
+	}
+	if q.MemberID != "" {
+		v := domain.Member{}
+		if e := r.load(memberRecord(&v), q.MemberID); e != nil {
+			return a, e
+		}
+		a.Member = &v
+		if v.QuotaPoolID != "" {
+			p := domain.QuotaPool{}
+			if e := r.load(quotaPoolRecord(&p), v.QuotaPoolID); e != nil {
+				return a, e
+			}
+			a.QuotaPool = &p
+		}
+	}
+	if q.AppointmentID != "" {
+		v := domain.Appointment{}
+		if e := r.load(appointmentRecord(&v), q.AppointmentID); e != nil {
+			return a, e
+		}
+		a.Appointment = &v
+	}
+	if q.DecisionID != "" {
+		v := domain.AssistantDraft{}
+		if e := r.load(assistantDraftRecord(&v), q.DecisionID); e != nil {
+			return a, e
+		}
+		a.Decision = &v
+	}
+	if q.SessionID != "" {
+		var principal domain.PrincipalID
+		var expires string
+		var generation, current int64
+		var revoked sql.NullString
+		e := r.q.QueryRowContext(r.ctx, "SELECT principal_id,expires_at,service_generation,revoked_at,(SELECT value FROM system_meta WHERE key='service_generation') FROM admin_sessions WHERE id=?", q.SessionID).Scan(&principal, &expires, &generation, &revoked, &current)
+		if e != nil {
+			return a, readError(e)
+		}
+		until, e := time.Parse(time.RFC3339Nano, expires)
+		if e != nil {
+			return a, integrity("session expiry", e)
+		}
+		if principal != q.PrincipalID || revoked.Valid || !until.After(time.Now()) || generation != current {
+			return a, problem(domain.ErrUnauthorized, "session is not active")
+		}
+		a.Permissions = domain.PermissionSnapshot{PrincipalID: principal, SessionID: q.SessionID, IsAdmin: true, ServiceGeneration: generation, ExpiresAt: until}
+	}
+	return
+}
+
+func (r *repository) checkVersions(expectations []domain.VersionExpectation) error {
+	for _, e := range expectations {
+		if e.CurrentRevision < 0 || e.SpecRevision < 0 || (e.Target == "" && e.Version != 0) || (e.Target != "" && e.DocType != "") {
+			return problem(domain.ErrInvalidRequest, "invalid version expectation")
+		}
+		var table, version string
+		key := "id"
+		id := any(e.DocID)
+		if e.Target != "" {
+			switch e.Target {
+			case domain.VersionTaskDraft:
+				table = "task_drafts"
+			case domain.VersionProjectBinding:
+				table = "project_bindings"
+				key = "project_id"
+			case domain.VersionMember:
+				table = "members"
+			case domain.VersionQuotaPool:
+				table = "quota_pools"
+			case domain.VersionAssistantPolicy:
+				table = "assistant_policies"
+				id = 1
+			case domain.VersionAssistantDraft:
+				table = "assistant_action_drafts"
+			default:
+				return problem(domain.ErrInvalidRequest, "unknown version target")
+			}
+			if e.Version < 0 || e.RevisionID != "" || e.CurrentRevision != 0 || e.SpecRevision != 0 || e.SubmissionID != "" {
+				return problem(domain.ErrInvalidRequest, "invalid version expectation")
+			}
+			var actual int64
+			err := r.q.QueryRowContext(r.ctx, "SELECT version FROM "+table+" WHERE "+key+"=?", id).Scan(&actual)
+			if errors.Is(err, sql.ErrNoRows) && e.Version == 0 {
+				continue
+			}
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return readError(err)
+			}
+			if err != nil || actual != e.Version {
+				return problem(domain.ErrVersionConflict, "entity version changed")
+			}
+			continue
+		}
+		if e.DocType == domain.DocTypeTask || e.DocType == domain.DocTypeReviewTask {
+			v, err := r.Task(domain.TaskID(e.DocID))
+			if err != nil {
+				if optionalRecord(err) == nil {
+					return problem(domain.ErrVersionConflict, "task no longer exists")
+				}
+				return err
+			}
+			if (e.RevisionID != "" && v.CurrentRevisionID != e.RevisionID) || (e.CurrentRevision > 0 && v.CurrentRevision != e.CurrentRevision) || (e.SpecRevision > 0 && v.SpecRevision != e.SpecRevision) || (e.SubmissionID != "" && v.ActiveSubmissionID != e.SubmissionID) {
+				return problem(domain.ErrVersionConflict, "task version changed")
+			}
+			continue
+		}
+		switch e.DocType {
+		case domain.DocTypeProject:
+			table = "projects"
+		case domain.DocTypeProjectDoc:
+			table = "project_shared_docs"
+		case domain.DocTypeRole:
+			table = "roles"
+		case domain.DocTypeAppointment:
+			table = "appointments"
+		default:
+			return problem(domain.ErrInvalidRequest, "unsupported document version target")
+		}
+		if e.SubmissionID != "" {
+			return problem(domain.ErrInvalidRequest, "submission expectation requires a task")
+		}
+		var n int64
+		err := r.q.QueryRowContext(r.ctx, "SELECT current_revision_id,current_revision FROM "+table+" WHERE id=?", e.DocID).Scan(&version, &n)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return problem(domain.ErrVersionConflict, "document no longer exists")
+			}
+			return readError(err)
+		}
+		if (e.RevisionID != "" && string(e.RevisionID) != version) || (e.CurrentRevision > 0 && e.CurrentRevision != n) {
+			return problem(domain.ErrVersionConflict, "document version changed")
+		}
+		if e.SpecRevision > 0 {
+			v, err := r.Revision(domain.RevisionID(version))
+			if err != nil {
+				return err
+			}
+			if v.SpecRevision != e.SpecRevision {
+				return problem(domain.ErrVersionConflict, "spec version changed")
+			}
+		}
+	}
+	return nil
+}
+func (r *repository) CheckFence(f domain.Fence) (err error) {
+	defer func() { r.remember(err) }()
+	if !r.active {
+		return problem(domain.ErrInvalidRequest, "repository expired")
+	}
+	var gen int64
+	if err = r.q.QueryRowContext(r.ctx, "SELECT value FROM system_meta WHERE key='service_generation'").Scan(&gen); err != nil {
+		return readError(err)
+	}
+	if f.ServiceGeneration != gen {
+		return problem(domain.ErrLeaseLost, "service generation changed")
+	}
+	if f.TaskID == "" {
+		if f.PolicyVersion <= 0 {
+			return problem(domain.ErrInvalidRequest, "taskless fence requires policy")
+		}
+		a, e := r.Authority(domain.AuthorityQuery{RunID: f.RunID})
+		if e != nil {
+			return e
+		}
+		if a.AssistantPolicy.Version != f.PolicyVersion {
+			return problem(domain.ErrVersionConflict, "assistant policy changed")
+		}
+		if a.Run == nil || a.Run.TaskID != "" || a.Run.Purpose != domain.RunPurposeDraft || a.Run.AuthorizationChangeID != f.AuthorizationChangeID || a.Run.ServiceGeneration != gen || a.Run.MemberID != f.MemberID || a.Run.State.IsTerminal() || a.Run.State == domain.RunUnknown {
+			return problem(domain.ErrLeaseLost, "assistant authorization changed")
+		}
+		if a.AssistantPolicy.MemberID != f.MemberID || a.AssistantPolicy.AppointmentRevisionID != a.Run.AppointmentRevisionID {
+			return problem(domain.ErrVersionConflict, "assistant assignment changed")
+		}
+		return nil
+	}
+	a, e := r.Authority(domain.AuthorityQuery{TaskID: f.TaskID})
+	if e != nil {
+		if optionalRecord(e) == nil {
+			return problem(domain.ErrLeaseLost, "task missing")
+		}
+		return e
+	}
+	t := a.Task
+	if t.BusinessState.IsTerminal() {
+		return problem(domain.ErrInvalidTransition, "task is terminal")
+	}
+	if t.SpecRevision != f.SpecRevision || t.AppointmentRevisionID != f.AppointmentRevisionID {
+		return problem(domain.ErrVersionConflict, "task specification or appointment changed")
+	}
+	if f.TaskRevisionID != "" {
+		v, e := r.Revision(f.TaskRevisionID)
+		if e != nil {
+			return e
+		}
+		if v.DocID != string(f.TaskID) || v.SpecRevision != f.SpecRevision {
+			return problem(domain.ErrVersionConflict, "authorized revision changed")
+		}
+	}
+	if f.TargetSubmissionID != "" && t.TargetSubmissionID != f.TargetSubmissionID {
+		return problem(domain.ErrInputChanged, "review target changed")
+	}
+	if f.BindingVersion > 0 && (a.Binding == nil || a.Binding.Version != f.BindingVersion) {
+		return problem(domain.ErrInputChanged, "directory binding changed")
+	}
+	if f.InputRefs != nil && !reflect.DeepEqual(t.Inputs, f.InputRefs) {
+		return problem(domain.ErrInputChanged, "fixed inputs changed")
+	}
+	l := a.Lease
+	if l == nil || f.RunID == "" || f.MemberID == "" || l.RunID != f.RunID || l.MemberID != f.MemberID || t.OwnerMemberID != f.MemberID || l.Epoch != f.LeaseEpoch || l.ServiceGeneration != gen || l.ExpiresAt == nil || !l.ExpiresAt.After(time.Now()) {
+		return problem(domain.ErrLeaseLost, "task lease no longer owned")
+	}
+	return nil
+}

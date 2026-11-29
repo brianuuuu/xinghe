@@ -43,6 +43,10 @@ P0-2 受审源码身份（版本号本身不足以放行）：
 
 P0-2 本次实机记录：Go `go1.27.4 windows/amd64`，`CGO_ENABLED=0`，`GOTOOLCHAIN=local`；驱动 `modernc.org/sqlite v1.63.0`（`modernc.org/libc v1.80.1`），内核 `3.54.1` 与上述完整 `source_id` 精确一致；`WALResetFixVerified=true`、真实探测后 `BackupAPIAvailable=true`；PRAGMA 实测 `journal_mode=wal`、`synchronous=2`、`foreign_keys=1`、`busy_timeout=5000`，读连接 `query_only=1`。主机实测 `go mod tidy`、`go build ./...`、`go vet ./...`、`internal/store` 详细测试与全仓测试（含 19 条 DAG 门禁）全部通过。
 
+P0-4 已实现（2026-11-29）：`store.DB` 实现附录 B 的 `TxStore`、`OutboxStore`，仓储仅在回调期间有效；写事务内执行 principal 隔离的幂等门禁、期望版本核查、任务租约/无任务助理 fencing，并汇总提交结果。`store.NewObjectStore(dataDir)` 使用同卷临时文件、SHA-256 校验和不覆盖原子落位；Windows 使用 `MoveFileEx(MOVEFILE_WRITE_THROUGH)`，POSIX 使用硬链接发布及目录同步。`docflow.NewService(tx, objects)` 提供 `SaveTaskDraft`、`PublishManualTask`、`ReadRevision`、`ReadTask`，附件 I/O 在事务前完成。草稿保存的 `TaskDraft.Version` 表示目标新版本（创建为 1）；关联发布使用 `DraftID + DraftVersion` CAS，任务 ID 与正式版本 ID 在事务内生成。非文档版本通过 `VersionExpectation.Target/Version` 表达，`Version=0` 要求目标尚不存在；草稿只读查询使用 `AuthorityQuery.TaskDraftID`。完整 YAML 受控分区编辑仍属 P1-1。
+
+P0-4 实机验证：Go `go1.27.4 windows/amd64`、`GOTOOLCHAIN=local`、`CGO_ENABLED=0` 下，`go build ./...`、`go vet ./...`、`go test -v -count=1 ./internal/store/... ./internal/docflow/...`、`go test -count=1 ./...` 全部通过，包含 19 条 DAG 门禁。新增数据库测试使用独立临时目录并保留数据库，日志记录位置，不自动删库；没有修改初始迁移或新增删除路径。
+
 任务包中的新路径是计划交付位置，不表示已有文件；每包同时交付对应目录的 `*_test.go` 或前端测试。P0-4 的事务提交必须包含 changes、幂等结果和 outbox，并验证 exporter/sse/runtime_wakeup 三个独立 CAS 连续水位；失败整体回滚。删除拒绝测试仅在明确审批的隔离测试对象上执行，不对运行库试删，也不自动清理数据库。
 
 ### 2.2 P0 退出门槛
