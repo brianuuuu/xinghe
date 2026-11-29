@@ -6,7 +6,7 @@
 
 ## 1. 架构定位、核心铁律与组件总览
 
-星河是 **可视化工作台 + 黑盒多 Harness Agent 协同框架**：管理员（人）掌控正式决策，Go 核心服务负责授权、校验与持久化发布，模型仅产出不可信候选。首版（v1）聚焦本地 Codex CLI 与 Claude Code 协同闭环；第二版（v2）预留 PK 独立分支 + PR 与云端 MCP/HTTP Agent 扩展边界。
+星河是 **可视化工作台 + 黑盒多 Harness Agent 协同框架**：管理员（人）掌控正式决策，Go 核心服务负责授权、校验与持久化发布，模型仅产出不可信候选。首版（v1）聚焦本地 Codex CLI + Antigravity CLI (agy) 协同闭环；Claude Code 适配器暂缓，留作后续扩展；第二版（v2）预留 PK 独立分支 + PR 与云端 MCP/HTTP Agent 扩展边界。
 
 ![星河 v1 系统总体组件架构图](./diagrams/system-architecture.svg)
 
@@ -155,7 +155,7 @@ Launcher / Workbench ──(HTTP JSON + 幂等键)──▶ server ──▶ doc
 | 表名 | 定位 | 核心字段 | 主键 / 唯一 / 关键约束与不变量 |
 |---|---|---|---|
 | `quota_pools` | 全局共享额度池 | `id`、`name`、`provider`、`kind`、`unit`、`limit_value`、`used_value`、`measurement`、`window_start`、`reset_at`、`calibrated_at`、`version`、`archived` | `PK(id)`；`kind ∈ {window, budget}`；`measurement ∈ {unknown, estimated, calibrated, reported}`；`NULL` 显式代表未知，不填零 |
-| `members` | 全局共享成员 | `id`、`name`、`harness`、`model`、`quota_pool_id`、`default_role_id`、`capabilities_json`、`cli_config_json`、`can_be_assistant`、`enabled`、`version` | `PK(id)`；v1 `harness ∈ {codex, claude}`；创建后 `harness + model` 固定不变；不存密钥明文 |
+| `members` | 全局共享成员 | `id`、`name`、`harness`、`model`、`quota_pool_id`、`default_role_id`、`capabilities_json`、`cli_config_json`、`can_be_assistant`、`enabled`、`version` | `PK(id)`；v1 `harness ∈ {codex, antigravity}`；创建后 `harness + model` 固定不变；不存密钥明文 |
 | `usage_records` | **不可变用量与校准流水**（只追加） | `id`、`pool_id`、`member_id`、`run_id`、`cause_id`、`kind`、`amount`、`unit`、`evidence_json`、`created_at` | `PK(id)`、`UNIQUE(cause_id)`；触发器禁 UPDATE/DELETE；按 `cause_id` 去重防重复扣算 |
 | `assistant_policies` | 全局唯一助理策略 | `id`、`member_id`、`appointment_revision_id`、`level`、`version`、`updated_at` | `PK(id)` 且 `CHECK(id=1)`；v1 `CHECK(level='L1')`；允许 `member_id` 与任命同为 `NULL`（无助理运行） |
 | `assistant_action_drafts` | L1 待确认澄清/提案 | `id`、`task_id`、`run_id`、`member_id`、`policy_version`、`kind`、`status`、`action`、`payload_json`、`base_refs_json`、`version`、`confirmed_change_id`、`created_at`、`resolved_at` | `PK(id)`、`IDX(status, task_id, created_at)`；`kind ∈ {need_clarification, action_proposal}`；`status ∈ {pending_confirm, confirmed, rejected, stale}`；确认须全量匹配 `base_refs` |
@@ -185,7 +185,7 @@ Launcher / Workbench ──(HTTP JSON + 幂等键)──▶ server ──▶ doc
 | 字段值域补充 | 约束 |
 |---|---|
 | 通用字段 | 必需 ID、正文、结构化 JSON、版本、审计来源与创建时间不得缺失；可空引用仍须验证引用对象身份，不能以 NULL 绕过动作门禁 |
-| 成员与消息 | harness 仅 codex/claude；sender_type 为 admin/member/system，target_type 为 admin/member，kind 仅第 5.1 节协议值；owner 与 appointment 同空或同非空 |
+| 成员与消息 | harness 仅 codex/antigravity；sender_type 为 admin/member/system，target_type 为 admin/member，kind 仅第 5.1 节协议值；owner 与 appointment 同空或同非空 |
 | 运行与草稿 | runs.state 使用八态，purpose 使用 execute/review/inquire/draft；run_events.seq、租约 epoch 与 service_generation 为正数；策略 member/appointment 同空或同非空；task_drafts.version 为编辑 CAS，发布记录 task_id |
 | 额度流水 | limit_value/used_value 可空但非负；usage_records.kind 仅 estimate/report/calibration，amount 可空；unit 与 evidence 显式记录 |
 | 幂等水位 | idempotency_records.status 仅 pending/completed，response_status/response_json/change_id/completed_at 在完成时记录；outbox_cursors.last_seq 从 0 起且非负 |
@@ -368,10 +368,11 @@ Launcher / Workbench ──(HTTP JSON + 幂等键)──▶ server ──▶ doc
 
 ### 6.2 双 CLI 适配与 Windows 原生进程管理
 
-| 适配项 | Codex CLI | Claude Code |
+| 适配项 | Codex CLI | Antigravity CLI (agy) |
 |---|---|---|
-| 非交互调用 | `codex exec` | `claude -p` |
+| 非交互调用 | `codex exec` | `agy -p` |
 | 可选结构化输出 | `--output-schema <schema>` + `-o <file>` | `--output-format json --json-schema <small-schema>` |
+| 模型与目录边界 | 固定模型显式配置，按两态目录模型限定工作目录 | `--model <model>`、`--add-dir <path>`（无头模式默认不挂载工作区，契合两态目录模型）、`--mode <plan\|accept-edits\|auto>`、`--disable-slash-commands` |
 | 长提示与流 | 参数数组启动 + `stdin` 传长提示；双流并发 drain 防死锁 | 同左 |
 | Windows 启动与清理 | 解析原生 `.exe` 或固定 `node.exe + JS`（避开 `.ps1` shim）；`suspended` 启动加入 `kill-on-job-close` **Job Object** 后再 `resume`；记 PID + 创建时间 + Job 身份；停止超时强杀整棵进程树，无法确认即置 `unknown` 并保锁 | 同左 |
 
@@ -392,7 +393,7 @@ Launcher / Workbench ──(HTTP JSON + 幂等键)──▶ server ──▶ doc
 | 结果语义 | 固定标识来自输入 manifest，不构成授权；checks 仅报告内容；blocked 必含原因/证据，failed 必含失败摘要；非零退出不得 completed；拒绝未知危险字段 |
 | 事件语义 | 同序号同 hash 重放无操作、异 hash 拒绝并审计；成员时间不参与授权；无 deliver 事件也能收最终结果，deliver 只是提示，不替代门禁或创建第二份交付 |
 | 失败清单 | blocked/failed 须进程终结并满足身份、格式、基线、范围与持久性后才存非成功清单；扫描失败/越界无法满足完整性时只留诊断和隔离候选，不创建伪完整 submission |
-| CLI 输出 | 厂商最终输出仅辅助，以受控 result/report 文件为正式协议；Claude 可读 structured_output；Probe 验实际 stdin 语义，写后关闭 stdin；固定模型显式配置，记录 CLI 版本与配置摘要 |
+| CLI 输出 | 厂商最终输出仅辅助，以受控 result/report 文件为正式协议；Antigravity CLI (agy) 可选 JSON/schema 输出仅作辅助；Probe 验实际 stdin 语义，写后关闭 stdin；固定模型显式配置，记录 CLI 版本与配置摘要 |
 | 进程安全 | 禁可变命令字符串交 shell、禁任意 breakaway；先协作停止，超时终止 Job 并等待全部子孙；剥离管理员环境及句柄，厂商登录不等于星河管理员权限 |
 | 锁生命周期 | 路径含卷身份、尾分隔符、盘符别名规范化，不以字符串前缀判断父子；冻结根/绑定版本/范围；W0 前持锁至进程树停止、W1 完整及提交/失败处置结束，租约超时不能释放物理锁；改绑/解绑须无存活或 unknown Run |
 | 冻结策略字段 | 引擎版本、大小写、硬排、敏感规则、项目排除、所有 .gitignore 内容/hash/层级、预算与根身份；纯文件解析层级/锚点/否定/目录语义，不执行 Git |
@@ -636,4 +637,4 @@ Launcher / Workbench ──(HTTP JSON + 幂等键)──▶ server ──▶ doc
 | 产物筛选、报告/任命预览、下载、运行日志与停止 | submissions、revisions、artifacts、runs/logs/stop |
 | 双主题、左右栏折叠、标签切换、滚动与弹层关闭 | 纯前端；双页面共用 theme，不产生业务写入 |
 
-原型展示标签与占位数据不是协议；例如 OpenCode 选项仅属扩展，v1 创建成员只接收 codex/claude，不能按原型假数据增加业务状态。
+原型展示标签与占位数据不是协议；v1 创建成员只接收 `codex`/`antigravity`，`claude`（Claude Code，暂缓）、OpenCode 等仅留作后续扩展，不能按原型假数据增加业务状态。

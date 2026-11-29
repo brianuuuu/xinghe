@@ -9,7 +9,7 @@
 | 阶段 | 核心目标 | 里程碑可运行形态 | 前置阶段 |
 |---|---|---|---|
 | **P0：最小安全底座** | 可持久化、可停止、可恢复的 Go + SQLite + Windows 双 CLI 核心骨架 | 单实例启动、纯 Go SQLite 建表、手动任务发布、Windows 双 CLI 进程树安全启停、Backup API 备份恢复全部实机跑通 | 无 |
-| **P1：无助理单任务全闭环** | 完整支持项目/目录绑定、成员/任命、两态目录快照、方案 A 文件回收、只读导出与双页面基础 Web UI | 不依赖任何助理，分别用 Codex CLI 与 Claude Code 实机走通「无目录」与「有目录」单任务发布 → 执行 → 交付 → 验收全闭环 | P0 全部过关 |
+| **P1：无助理单任务全闭环** | 完整支持项目/目录绑定、成员/任命、两态目录快照、方案 A 文件回收、只读导出与双页面基础 Web UI | 不依赖任何助理，分别用 Codex CLI 与 Antigravity CLI (agy) 实机走通「无目录」与「有目录」单任务发布 → 执行 → 交付 → 验收全闭环 | P0 全部过关 |
 | **P2：星型协作、异构评审与 L1 助理** | 完整 5+3 星型硬拦截、Context Pack 裁剪、任务 DAG、独立副本异构评审、L1 助理澄清/提案/热切换、共享额度池与全量前端交互 | 实机跑通「助理起草 → L1 确认 → 方案 → 实现 → 冻结副本异构评审 → 退回/验收」完整多 Harness 协同闭环 | P1 全部过关 |
 | **P3（后续衔接）** | 发布质量加固：长稳与大目录压测、慢 SSE 客户端、全量故障演练与安装体验（不在 P0–P2 范围展开） | 达到对外发布质量基线 | P2 全部过关 |
 
@@ -17,7 +17,7 @@
 1. **依赖红线**：Go 包导入严格符合 `ARCHITECTURE.md §2.2` 19 条无环依赖，由自动化测试强拦截反向或跨层 import。
 2. **代码精简红线**：遵守 `AGENTS.md §8`，每次提交前清理因改动产生的死代码、过期注释与临时文件，通过 `go build ./...`、`go vet ./...`、`go test ./...` 与前端 `tsc --noEmit` / `vite build`。
 3. **删库审批红线**：遵守 `AGENTS.md §4`，严禁在迁移、初始化、测试清理或业务代码中暗含未批准的删库/删表/清空行为。
-4. **实机验证红线**：Windows 环境下的纯 Go SQLite、Codex CLI、Claude Code、Job Object 与目录快照必须实机跑通，不得仅用 mock 替代。
+4. **实机验证红线**：Windows 环境下的纯 Go SQLite、Codex CLI、Antigravity CLI (agy)、Job Object 与目录快照必须实机跑通，不得仅用 mock 替代。
 
 ---
 
@@ -31,7 +31,7 @@
 | **P0-2** | 纯 Go SQLite 驱动与内核核查 | `go.mod`、`internal/store/db.go`、`scripts/` | ① 锁定兼容 `go 1.20` 的纯 Go 驱动 `modernc.org/sqlite`（无 CGO）；② 启动自检打印并校验 `go version`、驱动版本、`sqlite_version()`、`sqlite_source_id()` 与 Backup API 可用性；③ 核查内核是否含官方 WAL-reset 修复（3.51.3+ 或回补版 3.44.6/3.50.7），若不满足则阻断真实任务写入，形成升级 Go 工具链决策并同步工程约束后重新核验，严禁降级 `synchronous=FULL` 或擅换 CGO；④ 逐连接校验 WAL/FULL/外键/5000ms 超时 | P0-1 | 设置 `CGO_ENABLED=0` 后在 Windows 实机 `go build ./...` 通过；锁定驱动及传递依赖，记录 Go/模块版本、sqlite_version/source_id、Backup API 探测和逐连接 PRAGMA；按源码身份确认修复，不能仅比较版本号；两条兼容/升级分支均以核验通过才放行 |
 | **P0-3** | 非破坏性 Migration、单实例锁与冷启动 | `internal/store/migrations/0001_init.sql`、`internal/store/init.go`、`cmd/xinghe/main.go` | ① 将**附录 A** 完整 27 张表 + 12 索引 + 14 不可变触发器写入 `0001_init.sql` 并校验 checksum；② 实现 Windows/POSIX OS 独占锁 `.xinghe/xinghe.lock`；③ 实现冷启动 5 步（锁 → 建目录 → 非破坏性迁移 → 幂等种子 `P-inbox` 与 4 份角色模板 + L1 无助理策略 → 递增 `service_generation`、初始化 `outbox_cursors` 三水位、落 `init_completed_at`） | P0-2 | 任意步骤中断重启无重复种子/版本；双实例同开必拒绝第二个；触发器成功拦截对 7 张只追加表的 UPDATE/DELETE |
 | **P0-4** | 受约束 `TxStore`、`ObjectStore` 与最小幂等/Fencing | `internal/store/`、`internal/docflow/` | ① 实现**附录 B** 的 `TxStore`、`ReadRepository`、`TxRepository`、`ObjectStore`、`OutboxStore`（严禁向上层暴露 `*sql.DB`）；② 实现 `objects/{sha256}` 同卷临时文件 → 流式 SHA-256 → `Flush`/`Sync` → 原子落位（含 Windows 持久化落盘验证）；③ 实现 `idempotency_records` 与 `lease_epoch` + `service_generation` 双重 fencing；④ 编写最小 `docflow` 手动发布任务与读原稿单元测试 | P0-3 | 同键重试返回原结果，异体同键返回 `409 idempotency_conflict`；旧 epoch/旧代候选被拒；对象落盘失败时库内零引用 |
-| **P0-5** | Windows 双 CLI 原生适配与 Job Object 进程树 | `internal/runtime/adapter_*.go`、`internal/runtime/job_windows.go` | ① 实现**附录 B** `CLIAdapter` 的 Codex CLI 与 Claude Code 适配器；② Windows 解析真实 `.exe` 或固定 `node.exe + JS`（跳过 `.ps1` shim），参数数组 + `stdin` 传长提示 + 并发 drain 双流；③ `suspended` 创建进程加入 `kill-on-job-close` Job Object 后 `resume`，记录 PID + 创建时间 + Job 身份；④ 先用多级子孙测试进程实测超时强杀，再分别对真实 Codex CLI 与 Claude Code 跑通只读 `Probe` 与短调用 | P0-1 | 中文/空格路径、长 `stdin`、超时取消、孙进程零残留全部实机通过；无法纳管即启动失败，无法确认即置 `unknown` |
+| **P0-5** | Windows 双 CLI 原生适配与 Job Object 进程树 | `internal/runtime/adapter_*.go`、`internal/runtime/job_windows.go` | ① 实现**附录 B** `CLIAdapter` 的 Codex CLI 与 Antigravity CLI (agy) 适配器；② Windows 解析真实 `.exe` 或固定 `node.exe + JS`（跳过 `.ps1` shim），参数数组 + `stdin` 传长提示 + 并发 drain 双流；③ `suspended` 创建进程加入 `kill-on-job-close` Job Object 后 `resume`，记录 PID + 创建时间 + Job 身份；④ 先用多级子孙测试进程实测超时强杀，再分别对真实 Codex CLI 与 Antigravity CLI (agy) 跑通只读 `Probe` 与短调用 | P0-1 | 中文/空格路径、长 `stdin`、超时取消、孙进程零残留全部实机通过；无法纳管即启动失败，无法确认即置 `unknown` |
 | **P0-6** | 管理员独立会话、安全中间件与最小 HTTP 切片 | `internal/server/`、`cmd/xinghe/main.go`、`web/src/` | ① 实现一次性受保护本机启动凭据交换 `POST /api/v1/auth/session`、`GET/DELETE /auth/session`（Cookie `HttpOnly; SameSite=Strict; Path=/` + CSRF，或 Bearer；TLS 使用 Secure）；② 强制精确 `Host` 白名单与 `Origin` 校验（防跨站与 DNS rebinding）；③ 暴露受认证的 `GET /api/v1/health`、最小草稿保存/手动发布/原稿读取接口；提供 `web/src/` 无成员/无助理配置的最小大厅和草稿保存入口；④ `cmd/xinghe` 完成装配根组装 | P0-4, P0-5 | 无会话访问返回 `401`；非法 `Host`/`Origin`/缺失 CSRF 返回 `403`；未配置助理和成员可启动大厅、保存不完整草稿；受控预置身份可验证发布/读取；测试一次性凭据重放、Cookie 无 Origin/CSRF、非法 Host、换代失效与 CLI 环境/句柄无管理员凭据 |
 | **P0-7** | SQLite Backup API 一致性备份与新位置恢复 | `internal/store/backup.go`、`internal/server/backup.go` | ① 使用 SQLite Backup API 生成独立数据库快照，**基于备份库**遍历全部对象引用递归复制并验哈希，写出 `manifest.json`；② 实现恢复至**新位置**（校验库完整性/`foreign_key_check`/对象闭包 → 非破坏性升级 → 递增 `service_generation` → 撤销旧会话与旧租约 → 旧 Run 标 `unknown`） | P0-4, P0-6 | 活跃写入期间备份可成功恢复到新目录；旧 token 与旧租约立即失效；原库文件字节零改动 |
 
@@ -41,7 +41,7 @@
 - [ ] Windows 无 CGO 构建通过，且留存 `go version`、驱动版本、`sqlite_source_id()` 的 WAL-reset 修复核验记录。
 - [ ] 冷启动中断重入测试、双实例锁互斥测试、7 张不可变表触发器测试、19 条依赖 DAG 测试全部通过。
 - [ ] 同键重放、异体冲突 409、对象落盘失败零脏引用、旧代/旧 epoch 拒绝测试全部通过。
-- [ ] Windows 实机验证 Codex CLI 与 Claude Code 原生入口、中文空格路径、长 `stdin` 与 Job Object 孙进程清理。
+- [ ] Windows 实机验证 Codex CLI 与 Antigravity CLI (agy) 原生入口、中文空格路径、长 `stdin` 与 Job Object 孙进程清理。
 - [ ] 一致性备份与新位置恢复演练实机通过。
 
 ---
@@ -61,7 +61,7 @@
 | **P1-7** | `web/` 双页面基础前端闭环 | `web/src/` | ① 按 `prototype/launcher.html` 与 `prototype/workbench.html` 拆建 React + strict TS 组件与浅/深/跟随系统语义 Token；② 实现 `api` 客户端（会话/CSRF/幂等键）与 `events` SSE 客户端；③ 打通大厅建项目/绑目录/建成员/发任命与工作台单任务新建/发布/协作/文档/交付/验收/取消闭环 | P1-6 | `tsc --noEmit` 与 `vite build` 零错；无助理时浏览器可端到端操作并实时收到 SSE 刷新；浅/深模式无硬编码色值 |
 
 ### 3.2 P1 退出门槛与故障注入验收矩阵
-- [ ] **双 CLI 实机双态闭环**：分别用真实 Codex CLI 与 Claude Code 完成「无目录」和「有目录（含普通目录与既有 Git 仓各 1 次）」的 `发布 → 执行 → 交付 → 验收`，禁止仅用 mock 替代。
+- [ ] **双 CLI 实机双态闭环**：分别用真实 Codex CLI 与 Antigravity CLI (agy) 完成「无目录」和「有目录（含普通目录与既有 Git 仓各 1 次）」的 `发布 → 执行 → 交付 → 验收`，禁止仅用 mock 替代。
 - [ ] **8 类必测故障注入全绿**：① 对象落盘后崩溃；② 事务成功后断连丢回包；③ 导出目录失败重试；④ 已引用对象缺失阻断；⑤ 扫描超预算/扫中文件变化；⑥ 运行中修改 `.gitignore`；⑦ `file_scope` 越界与 symlink 逃逸；⑧ 取消与交付并发竞争。
 - [ ] **零未批准 DB 删除**：审查全仓 SQL 无暗含 `DELETE`/`TRUNCATE`/`DROP`（除经显式审批的目录解绑）。
 - [ ] **备份恢复复测**：含真实任务对象与交付快照的备份在新位置完整恢复通过。
@@ -91,7 +91,7 @@
 | **P2-6** | `web/` 双页面全量交互对齐与体验验收 | `web/src/` | ① 补齐 `ARCHITECTURE.md §7.6` 全部双页面交互：任务流 DAG 泳道与自适应连线、文档版本 Diff、协作流频道/搜索/`@` 与 `/` 联想（带池余量与 IME 保护）、固定引用 chips、全局待决策跳转、额度校准、目录解绑审批确认弹窗与直接验收理由输入；② 浅/深双模式全界面对比度（WCAG AA ≥ 4.5:1）与 1280/1366 窄屏折叠验收 | P1-7, P2-5 | 双页面全路径端到端实测通过；零啰嗦提示文案；浅/深双模式无对比度与布局缺陷 |
 
 ### 4.2 P2 退出门槛
-- [ ] **完整多 Harness 协同实机跑通**：`Codex-助理 (L1 起草)` → `管理员确认` → `Claude-Opus (方案)` → `Codex-实现 (编码交付)` → `Claude-Sonnet (独立冻结副本异构评审)` → `退回返工 / 验收` 全链路真机跑通且历史可追溯。
+- [ ] **完整多 Harness 协同实机跑通**：`Codex-助理 (L1 起草)` → `管理员确认` → `Antigravity (agy)-方案 (固定模型)` → `Codex-实现 (编码交付)` → `Antigravity (agy)-评审 (与 Codex 实现不同模型，独立冻结副本)` → `退回返工 / 验收` 全链路真机跑通且历史可追溯。
 - [ ] **星型与 L1 门禁实测**：跨成员 `@` 三入口全拦截；`inquire_static` 零 CLI 唤醒；未确认草稿零生效；助理热切换与无助理全手动闭环均通过。
 - [ ] **共享额度与双主题验收**：多成员同池计量准确、未知态不填零；双页面浅/深主题与 1280px 窄屏可用。
 
@@ -185,7 +185,7 @@ CREATE TABLE quota_pools (
   version INTEGER NOT NULL CHECK(version > 0), archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))
 );
 CREATE TABLE members (
-  id TEXT PRIMARY KEY, name TEXT NOT NULL, harness TEXT NOT NULL CHECK(harness IN ('codex','claude')),
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, harness TEXT NOT NULL CHECK(harness IN ('codex','antigravity')),
   model TEXT NOT NULL, quota_pool_id TEXT REFERENCES quota_pools(id), default_role_id TEXT REFERENCES roles(id),
   capabilities_json TEXT NOT NULL CHECK(json_valid(capabilities_json)),
   cli_config_json TEXT NOT NULL CHECK(json_valid(cli_config_json)),

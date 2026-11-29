@@ -9,7 +9,7 @@ $tools = @(
     @{ Name = "node";   Args = @("-v") },
     @{ Name = "npm";    Args = @("-v") },
     @{ Name = "codex";  Args = @("--version") },
-    @{ Name = "claude"; Args = @("--version") }
+    @{ Name = "agy"; Args = @("--version") }
 )
 
 foreach ($t in $tools) {
