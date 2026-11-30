@@ -262,7 +262,22 @@ func (r *repository) ApplyRuntime(m domain.RuntimeMutation) (err error) {
 		if v.Seq <= 0 || !v.Kind.Valid() || v.TargetType != domain.TargetTypeAdmin {
 			return problem(domain.ErrInvalidRequest, "invalid run event")
 		}
-		return r.save(record{table: "run_events", key: "run_id", columns: []column{col("run_id", &v.RunID), col("seq", &v.Seq), col("kind", &v.Kind), js("payload_json", v), col("content_sha256", &v.ContentSHA256), col("received_at", &v.ReceivedAt)}}, false)
+		if err = r.save(record{table: "run_events", key: "run_id", columns: []column{col("run_id", &v.RunID), col("seq", &v.Seq), col("kind", &v.Kind), js("payload_json", v), col("content_sha256", &v.ContentSHA256), col("received_at", &v.ReceivedAt)}}, false); err != nil {
+			return err
+		}
+		// Deliver is only a hint; help_block is recorded by the business callback.
+		if v.Kind != domain.ReportProgress || v.TaskID == "" {
+			return nil
+		}
+		run, e := r.Run(v.RunID)
+		if e != nil {
+			return e
+		}
+		if run.TaskID != v.TaskID || run.MemberID != v.MemberID || v.TargetID != "admin" {
+			return problem(domain.ErrInvalidRequest, "event message must match its run and admin target")
+		}
+		msg := domain.Message{ID: domain.MessageID(fmt.Sprintf("EVENT-%s-%d", v.RunID, v.Seq)), TaskID: v.TaskID, SenderType: domain.SenderTypeMember, SenderID: string(v.MemberID), TargetType: domain.TargetTypeAdmin, TargetID: "admin", Report: domain.ReportProgress, Body: v.Body, Refs: v.Refs, RunID: v.RunID, CreatedAt: v.ReceivedAt}
+		return r.save(messageRecord(&msg), false)
 	}
 	return problem(domain.ErrInvalidRequest, "unknown runtime mutation")
 }

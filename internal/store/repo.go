@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"time"
@@ -21,6 +22,46 @@ type repository struct {
 	c       *sql.Conn
 	result  domain.CommitResult
 	failure error
+}
+
+func (r *readRepository) SubmissionByRun(id domain.RunID) (*domain.Submission, error) {
+	if !r.active {
+		return nil, problem(domain.ErrInvalidRequest, "repository expired")
+	}
+	var sid domain.SubmissionID
+	err := r.q.QueryRowContext(r.ctx, "SELECT id FROM submissions WHERE run_id=?", id).Scan(&sid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, readError(err)
+	}
+	v, err := r.Submission(sid)
+	return &v, err
+}
+func (r *readRepository) WorkdirLock(path string) (*domain.WorkdirLock, error) {
+	var v domain.WorkdirLock
+	err := r.load(workdirLockRecord(&v), path)
+	if err != nil {
+		return nil, optionalRecord(err)
+	}
+	return &v, nil
+}
+func (r *readRepository) RunEvent(id domain.RunID, seq int64) (*domain.RunEvent, error) {
+	if !r.active {
+		return nil, problem(domain.ErrInvalidRequest, "repository expired")
+	}
+	var raw string
+	err := r.q.QueryRowContext(r.ctx, "SELECT payload_json FROM run_events WHERE run_id=? AND seq=?", id, seq).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, readError(err)
+	}
+	var v domain.RunEvent
+	err = json.Unmarshal([]byte(raw), &v)
+	return &v, err
 }
 
 func (r *readRepository) Task(id domain.TaskID) (v domain.Task, err error) {

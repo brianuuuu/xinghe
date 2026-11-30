@@ -15,6 +15,9 @@ type TxStore interface {
 	Transact(context.Context, domain.CommandContext, func(TxRepository) error) (domain.CommitResult, error)
 }
 type ReadRepository interface {
+	SubmissionByRun(domain.RunID) (*domain.Submission, error)
+	WorkdirLock(string) (*domain.WorkdirLock, error)
+	RunEvent(domain.RunID, int64) (*domain.RunEvent, error)
 	ServiceGeneration() (int64, error)
 	TaskOpenRunState(domain.TaskID) (domain.RunState, error)
 	ProjectBinding(domain.ProjectID) (*domain.ProjectBinding, error)

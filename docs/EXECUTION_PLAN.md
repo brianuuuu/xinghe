@@ -84,11 +84,14 @@ P1-2 已实现（2026-11-30）：`member` 提供固定 harness/model、CLI 配�
 
 P1-3 已实现（2026-11-30）：`store.ApplyRuntime` 在写事务内检查所有占用目录的父子重叠，并以持有 Run、epoch、service_generation 和终态校验释放；`runtime` 提供目录锁管理器、纯文件冻结过滤、双遍完整性快照、全量 Diff 与双路径 `file_scope` 门禁。敏感及排除文件仅存变化指纹；过滤源变化返回 `input_changed`，越界保留现场。Windows 实测覆盖 junction/大小写别名并发锁、unknown/过期租约持锁、普通/Git 目录同管道、预算与扫描中增删改故障注入；普通 symlink 用例因主机权限不足跳过，junction 逃逸与硬链接拒收已通过。对象与清单接口供后续 P1-4 回收流程接入，不代表 P1 全部退出门槛已满足。
 
+P1-4 已实现（2026-11-30）：方案 A 回收器绑定服务端 Run 草稿根，校验祖先 reparse point 与根内目录句柄身份；连续回收事件，缺号等待、原字节重放去重、冲突/跨成员拒收并审计，`help_block` 经注入回调持久阻塞并停止进程树。最终结果逐字节验证报告/附件并落对象，有目录时验证冻结过滤源、采集 W1、检查全量范围后交 `docflow`；有副作用 Run 回收失败进入 `unknown`，保留锁、审计与现场，不自动重跑。交付事务终验六门禁，原子写报告、submission、受控摘要、状态与 outbox；重放不重复交付，blocked/failed 不激活交付，完成后释放租约与目录锁。`ResolveUnknownRun` 要求管理员、unknown 期望态及可读核验证据，未通过不放锁。测试直接读取附录 C.1/C.2，报告原字节为 UTF-8 `hello\n`（6 字节）；包含六门禁、失败回滚、重放、Windows junction、替换文件身份与有 workdir 的 W0→Run→W1→回收→docflow 装配闭环；Windows 实机 build、vet、专项及全仓测试（含 19 条 DAG 门禁）、diff 检查通过；gofmt 仅保留未改动的 `runtime/doc.go` 例外，普通 symlink 因权限不足跳过，真实 CLI 探针未启用。HTTP resolve 路由与常驻回收调度装配随 P1-6 接入，此记录不代表 P1 全部完成。
+
 ### 3.2 P1 退出门槛与故障注入验收矩阵
 - [ ] **双 CLI 实机双态闭环**：分别用真实 Codex CLI 与 Antigravity CLI (agy) 完成「无目录」和「有目录（含普通目录与既有 Git 仓各 1 次）」的 `发布 → 执行 → 交付 → 验收`，禁止仅用 mock 替代。
 - [ ] **8 类必测故障注入全绿**：① 对象落盘后崩溃；② 事务成功后断连丢回包；③ 导出目录失败重试；④ 已引用对象缺失阻断；⑤ 扫描超预算/扫中文件变化；⑥ 运行中修改 `.gitignore`；⑦ `file_scope` 越界与 symlink 逃逸；⑧ 取消与交付并发竞争。
 - [ ] **零未批准 DB 删除**：审查全仓 SQL 无暗含 `DELETE`/`TRUNCATE`/`DROP`（除经显式审批的目录解绑）。
 - [ ] **备份恢复复测**：含真实任务对象与交付快照的备份在新位置完整恢复通过。
+
 
 ### 3.3 P1 可派发契约测试补充
 
