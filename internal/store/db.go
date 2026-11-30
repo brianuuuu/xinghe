@@ -26,11 +26,12 @@ type OpenOptions struct {
 
 // DB owns the single-writer and bounded read-only pools; SQL handles stay private.
 type DB struct {
-	dataDir string
-	write   *sql.DB
-	read    *sql.DB
-	mu      sync.RWMutex
-	probe   SQLiteProbeReport
+	dataDir  string
+	write    *sql.DB
+	read     *sql.DB
+	mu       sync.RWMutex
+	exportMu sync.Mutex
+	probe    SQLiteProbeReport
 }
 
 func Open(ctx context.Context, opts OpenOptions) (*DB, error) {

@@ -99,6 +99,9 @@ type CommitResult struct {
 	RevisionIDs  []RevisionID
 	SubmissionID SubmissionID
 	OutboxSeq    int64
+	// Persist stop diagnostics with the idempotent command response.
+	StopRunIDs    []RunID
+	RunStopStatus string
 }
 type CheckResult struct{ Name, Status, Evidence string }
 type ArtifactRef struct {

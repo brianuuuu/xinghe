@@ -21,6 +21,7 @@ type Service struct {
 	transactions store.TxStore
 	objects      store.ObjectStore
 	dataDir      string
+	stopper      RunStopper
 }
 
 type Option func(*Service)

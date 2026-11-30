@@ -57,16 +57,17 @@ func (r *repository) AppendSubmission(v domain.Submission) (err error) {
 }
 func (r *repository) AppendChange(v domain.Change) (err error) {
 	defer func() { r.remember(err) }()
-	if r.result.ChangeID != "" {
-		return problem(domain.ErrInvalidRequest, "one change per command")
-	}
 	if v.ID == "" || v.PrincipalID == "" || v.Action == "" || v.CreatedAt.IsZero() {
 		return problem(domain.ErrInvalidRequest, "change identity, principal, action and time required")
 	}
 	if err = r.save(changeRecord(&v), false); err != nil {
 		return err
 	}
-	r.result.ChangeID = v.ID
+	// A batch may append one change per entity; its first change identifies
+	// the command for idempotent replay.
+	if r.result.ChangeID == "" {
+		r.result.ChangeID = v.ID
+	}
 	return nil
 }
 func (r *repository) AppendOutbox(v domain.OutboxEvent) (err error) {
@@ -236,7 +237,25 @@ func (r *repository) ApplyRuntime(m domain.RuntimeMutation) (err error) {
 		if m.Run.State == domain.RunStarting && (e != nil || old.State != domain.RunQueued || m.ExpectedRunState != domain.RunQueued) {
 			return problem(domain.ErrInvalidTransition, "starting requires queued CAS")
 		}
-		return r.save(runRecord(m.Run), true)
+		if e = r.save(runRecord(m.Run), true); e != nil {
+			return e
+		}
+		if m.Run.StopRequestedAt != nil && (old.StopRequestedAt == nil || !old.StopRequestedAt.Equal(*m.Run.StopRequestedAt)) {
+			r.result.StopRunIDs = append(r.result.StopRunIDs, m.Run.ID)
+			switch m.Run.State {
+			case domain.RunUnknown:
+				r.result.RunStopStatus = "unknown"
+			case domain.RunExited, domain.RunFailed:
+				if r.result.RunStopStatus == "" {
+					r.result.RunStopStatus = "stopped"
+				}
+			default:
+				if r.result.RunStopStatus != "unknown" {
+					r.result.RunStopStatus = "stopping"
+				}
+			}
+		}
+		return nil
 	case domain.RuntimeMutateLease:
 		return r.save(leaseRecord(m.Lease), true)
 	case domain.RuntimeMutateWorkdirLock:
