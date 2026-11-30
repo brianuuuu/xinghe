@@ -21,9 +21,9 @@ type SessionID string
 type PrincipalID string
 
 type ObjectRef struct {
-	SHA256    string
-	Size      int64
-	MediaType string
+	SHA256    string `yaml:"sha256"`
+	Size      int64  `yaml:"size"`
+	MediaType string `yaml:"media_type"`
 }
 type ObjectExpectation struct {
 	SHA256    string
@@ -33,9 +33,9 @@ type ObjectExpectation struct {
 
 // FixedRef identifies immutable input material; exactly one identity is selected.
 type FixedRef struct {
-	RevisionID   RevisionID
-	SubmissionID SubmissionID
-	ObjectHash   string
+	RevisionID   RevisionID   `yaml:"revision_id"`
+	SubmissionID SubmissionID `yaml:"submission_id"`
+	ObjectHash   string       `yaml:"object_hash"`
 }
 type VersionExpectation struct {
 	// Target selects non-document versioned entities; empty uses DocType/DocID.
@@ -102,8 +102,8 @@ type CommitResult struct {
 }
 type CheckResult struct{ Name, Status, Evidence string }
 type ArtifactRef struct {
-	Path   string
-	Object ObjectRef
+	Path   string    `yaml:"path"`
+	Object ObjectRef `yaml:"object"`
 }
 type FilterPolicy struct {
 	Mode           string
@@ -365,26 +365,33 @@ type AuthoritySnapshot struct {
 type ListKind string
 
 const (
-	ListTaskDrafts  ListKind = "task_drafts"
-	ListProjects    ListKind = "projects"
-	ListTasks       ListKind = "tasks"
-	ListRevisions   ListKind = "revisions"
-	ListSubmissions ListKind = "submissions"
-	ListRuns        ListKind = "runs"
-	ListMembers     ListKind = "members"
-	ListMessages    ListKind = "messages"
-	ListDecisions   ListKind = "decisions"
+	ListProjectDocs  ListKind = "project_docs"
+	ListRoles        ListKind = "roles"
+	ListAppointments ListKind = "appointments"
+	ListTaskDrafts   ListKind = "task_drafts"
+	ListProjects     ListKind = "projects"
+	ListTasks        ListKind = "tasks"
+	ListRevisions    ListKind = "revisions"
+	ListSubmissions  ListKind = "submissions"
+	ListRuns         ListKind = "runs"
+	ListMembers      ListKind = "members"
+	ListMessages     ListKind = "messages"
+	ListDecisions    ListKind = "decisions"
 )
 
 func (v ListKind) Valid() bool {
 	switch v {
-	case ListTaskDrafts, ListProjects, ListTasks, ListRevisions, ListSubmissions, ListRuns, ListMembers, ListMessages, ListDecisions:
+	case ListProjectDocs, ListRoles, ListAppointments, ListTaskDrafts, ListProjects, ListTasks, ListRevisions, ListSubmissions, ListRuns, ListMembers, ListMessages, ListDecisions:
 		return true
 	}
 	return false
 }
 
 type ListQuery struct {
+	EntityID      string
+	Archived      *bool
+	DocType       DocType
+	DocID         string
 	Kind          ListKind
 	ProjectID     ProjectID
 	TaskID        TaskID
@@ -394,15 +401,18 @@ type ListQuery struct {
 	Limit         int
 }
 type Page struct {
-	TaskDrafts  []TaskDraft
-	Projects    []Project
-	Tasks       []Task
-	Revisions   []Revision
-	Submissions []Submission
-	Runs        []Run
-	Members     []Member
-	Messages    []Message
-	Decisions   []AssistantDraft
-	NextCursor  string
-	ReadAtSeq   int64
+	ProjectDocs  []ProjectDoc
+	Roles        []Role
+	Appointments []Appointment
+	TaskDrafts   []TaskDraft
+	Projects     []Project
+	Tasks        []Task
+	Revisions    []Revision
+	Submissions  []Submission
+	Runs         []Run
+	Members      []Member
+	Messages     []Message
+	Decisions    []AssistantDraft
+	NextCursor   string
+	ReadAtSeq    int64
 }

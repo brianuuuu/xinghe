@@ -221,6 +221,7 @@ func TestExpectedVersions(t *testing.T) {
 	}
 }
 func fenceFixture(t *testing.T, db *DB) domain.Fence {
+	work := t.TempDir()
 	task := insertTask(t, db, "fence")
 	now := time.Now().UTC()
 	expires := now.Add(time.Hour)
@@ -234,6 +235,11 @@ func fenceFixture(t *testing.T, db *DB) domain.Fence {
 		if e := r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateTask, Task: &task}); e != nil {
 			return e
 		}
+		b := domain.ProjectBinding{ProjectID: "P-inbox", LocalWorkdir: work, CanonicalWorkdir: work, Version: 1, UpdatedAt: now}
+		if e := r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateProjectBinding, ProjectBinding: &b}); e != nil {
+			return e
+		}
+
 		run := domain.Run{ID: "RUN", TaskID: task.ID, MemberID: "M", Purpose: domain.RunPurposeExecute, State: domain.RunRunning, AuthorizationChangeID: "CH-fence", AuthorizationKey: "authorize", TaskRevisionID: task.CurrentRevisionID, SpecRevision: 1, AppointmentRevisionID: task.AppointmentRevisionID, LeaseEpoch: 7, ServiceGeneration: 1, CreatedAt: now}
 		if e := r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &run}); e != nil {
 			return e
@@ -242,8 +248,7 @@ func fenceFixture(t *testing.T, db *DB) domain.Fence {
 		if e := r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateLease, Lease: &l}); e != nil {
 			return e
 		}
-		b := domain.ProjectBinding{ProjectID: "P-inbox", LocalWorkdir: "work", CanonicalWorkdir: "work", Version: 1, UpdatedAt: now}
-		return r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateProjectBinding, ProjectBinding: &b})
+		return nil
 	})
 	must(t, err)
 	return domain.Fence{TaskID: task.ID, RunID: "RUN", MemberID: "M", TaskRevisionID: task.CurrentRevisionID, SpecRevision: 1, AppointmentRevisionID: task.AppointmentRevisionID, LeaseEpoch: 7, ServiceGeneration: 1, BindingVersion: 1}
@@ -399,9 +404,28 @@ func TestClosedMutationRoundTrips(t *testing.T) {
 	now := time.Now().UTC()
 	zero := 0.0
 	_, err := db.Transact(ctx, domain.CommandContext{}, func(r TxRepository) error {
-		role := domain.Role{ID: "custom-role", Name: "role", CurrentRevisionID: "REV-SEED-ROLE-implementer-1", CurrentRevision: 1}
-		appointment := domain.Appointment{ID: "appointment", MemberID: "M", RoleID: "custom-role", CurrentRevisionID: f.AppointmentRevisionID, CurrentRevision: 1}
-		doc := domain.ProjectDoc{ID: "shared", ProjectID: "P-inbox", Name: "shared", CurrentRevisionID: "REV-SEED-PROJECT-INBOX-1", CurrentRevision: 1}
+		role := domain.Role{ID: "custom-role", Name: "role", CurrentRevisionID: "REV-round-role", CurrentRevision: 1}
+		appointment := domain.Appointment{ID: "appointment", MemberID: "M", RoleID: "custom-role", CurrentRevisionID: "REV-round-appointment", CurrentRevision: 1}
+		doc := domain.ProjectDoc{ID: "shared", ProjectID: "P-inbox", Name: "shared", CurrentRevisionID: "REV-round-doc", CurrentRevision: 1}
+		if e := r.AppendChange(testChange("round-documents")); e != nil {
+			return e
+		}
+		for _, v := range []domain.Revision{
+			{ID: role.CurrentRevisionID, DocType: domain.DocTypeRole, DocID: string(role.ID), Structured: domain.RevisionContent{Role: &role}},
+			{ID: appointment.CurrentRevisionID, DocType: domain.DocTypeAppointment, DocID: string(appointment.ID), Structured: domain.RevisionContent{Appointment: &appointment}},
+			{ID: doc.CurrentRevisionID, DocType: domain.DocTypeProjectDoc, DocID: doc.ID, Structured: domain.RevisionContent{ProjectDoc: &doc}},
+		} {
+			v.RevNum = 1
+			v.SpecRevision = 1
+			v.ChangeID = "round-documents"
+			v.CreatedAt = now
+			v.RawMarkdown = "# fixture"
+			v.ContentSHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(v.RawMarkdown)))
+			if e := r.AppendRevision(v); e != nil {
+				return e
+			}
+		}
+
 		pool := domain.QuotaPool{ID: "pool", Name: "pool", Provider: "provider", Kind: domain.QuotaPoolKindBudget, Unit: "token", UsedValue: &zero, Measurement: domain.QuotaMeasurementCalibrated, Version: 1}
 		usage := domain.UsageRecord{ID: "usage", PoolID: "pool", MemberID: "M", RunID: "RUN", CauseID: "usage-cause", Kind: domain.UsageRecordKindReport, Amount: &zero, Unit: "token", CreatedAt: now}
 		draft := domain.AssistantDraft{ID: "decision", TaskID: f.TaskID, RunID: "RUN", MemberID: "M", PolicyVersion: 1, Kind: domain.AssistantDraftKindNeedClarification, Status: domain.AssistantDraftStatusPendingConfirm, Action: domain.DirectiveSupplement, Questions: []string{"Question?"}, Version: 1, CreatedAt: now}

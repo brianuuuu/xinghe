@@ -11,9 +11,10 @@ import (
 )
 
 type readRepository struct {
-	ctx    context.Context
-	q      queryer
-	active bool
+	dataDir string
+	ctx     context.Context
+	q       queryer
+	active  bool
 }
 type repository struct {
 	readRepository
@@ -28,6 +29,40 @@ func (r *readRepository) Task(id domain.TaskID) (v domain.Task, err error) {
 }
 func (r *readRepository) Revision(id domain.RevisionID) (v domain.Revision, err error) {
 	err = r.load(revisionRecord(&v), id)
+	// P0 seeds used a flat JSON header. Decode that historical representation
+	// without rewriting immutable bytes or replacing any stored revision.
+	if err == nil && id == "REV-SEED-PROJECT-INBOX-1" && v.Structured.Project == nil {
+		var p domain.Project
+		err = r.load(projectRecord(&p), "P-inbox")
+		if err == nil {
+			p.Name = "收件箱"
+			p.CreatedAt = v.CreatedAt
+			p.UpdatedAt = v.CreatedAt
+			p.CurrentRevisionID = v.ID
+			p.CurrentRevision = v.RevNum
+			p.Archived = false
+			p.Goal = "接收尚未归属具体项目的任务，由管理员整理与分配。"
+			v.Structured.Project = &p
+		}
+	}
+	if err == nil && v.DocType == domain.DocTypeRole && string(id) == "REV-SEED-ROLE-"+v.DocID+"-1" && v.Structured.Role == nil {
+		var role domain.Role
+		err = r.load(roleRecord(&role), v.DocID)
+		if err == nil {
+			for _, seed := range seedRoles {
+				if seed.id == v.DocID {
+					role.Name = seed.name
+				}
+			}
+			role.CurrentRevisionID = v.ID
+			role.CurrentRevision = v.RevNum
+			role.Archived = false
+			role.Responsibilities = seedSection(v.RawMarkdown, "职责")
+			role.Principles = seedSection(v.RawMarkdown, "工作原则")
+			role.Boundaries = seedSection(v.RawMarkdown, "权限边界")
+			v.Structured.Role = &role
+		}
+	}
 	return
 }
 func (r *readRepository) Submission(id domain.SubmissionID) (v domain.Submission, err error) {

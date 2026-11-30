@@ -132,7 +132,7 @@ func (s *FileObjects) open(ctx context.Context, ref domain.ObjectRef, exactSize 
 	if !info.Mode().IsRegular() {
 		return nil, integrity("object is not a regular file", nil)
 	}
-	f, err := os.Open(path)
+	f, err := openObjectFile(ctx, path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, problem(domain.ErrObjectMissing, "object is missing")

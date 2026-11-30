@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"unicode/utf8"
 
 	"github.com/brianuuuu/xinghe/internal/domain"
@@ -82,22 +83,89 @@ func (r *repository) AppendOutbox(v domain.OutboxEvent) (err error) {
 }
 func (r *repository) ApplyBusiness(m domain.BusinessMutation) (err error) {
 	defer func() { r.remember(err) }()
+	if m.Kind == domain.BusinessDeleteProjectBinding {
+		if m.ProjectBindingDeletion == nil {
+			return problem(domain.ErrDeletionApprovalRequired, "binding approval required")
+		}
+		if e := m.ProjectBindingDeletion.ValidateApproval(); e != nil {
+			return e
+		}
+	}
 	if err = m.Validate(); err != nil {
 		return err
 	}
 	switch m.Kind {
 	case domain.BusinessMutateProject:
 		if m.Project.ID == "P-inbox" && (!m.Project.IsInbox || m.Project.Archived) {
-			return problem(domain.ErrInvalidTransition, "inbox cannot be archived")
+			return problem(domain.ErrForbidden, "inbox cannot be archived")
+		}
+		if m.Project.Archived {
+			if e := r.requireIdleProject(m.Project.ID); e != nil {
+				return e
+			}
+		}
+		if e := r.checkDocumentHead(domain.DocTypeProject, string(m.Project.ID), m.Project.CurrentRevisionID, m.Project.CurrentRevision); e != nil {
+			return e
 		}
 		return r.save(projectRecord(m.Project), true)
+	case domain.BusinessDeleteProjectBinding:
+		d := m.ProjectBindingDeletion
+		if e := r.requireIdleProject(d.ProjectID); e != nil {
+			return e
+		}
+		result, e := r.c.ExecContext(r.ctx, "DELETE FROM project_bindings WHERE project_id=? AND version=?", d.ProjectID, d.ExpectedVersion)
+		if e != nil {
+			return readError(e)
+		}
+		n, e := result.RowsAffected()
+		if e != nil {
+			return e
+		}
+		if n != 1 {
+			return problem(domain.ErrVersionConflict, "binding version changed")
+		}
+		return nil
 	case domain.BusinessMutateProjectBinding:
+		b := m.ProjectBinding
+		if e := r.requireIdleProject(b.ProjectID); e != nil {
+			return e
+		}
+		var p domain.Project
+		if e := r.load(projectRecord(&p), b.ProjectID); e != nil {
+			return e
+		}
+		if p.Archived {
+			return problem(domain.ErrInvalidTransition, "project archived")
+		}
+		old, e := r.ProjectBinding(b.ProjectID)
+		if e != nil {
+			return e
+		}
+		var version int64
+		if old != nil {
+			version = old.Version
+		}
+		if b.Version != version+1 {
+			return problem(domain.ErrVersionConflict, "binding version changed")
+		}
+		if b.LocalWorkdir == "" || !filepath.IsAbs(b.CanonicalWorkdir) || backupPathsOverlap(b.CanonicalWorkdir, r.dataDir) {
+			return problem(domain.ErrInvalidRequest, "binding directory required")
+		}
 		return r.save(projectBindingRecord(m.ProjectBinding), true)
 	case domain.BusinessMutateProjectDoc:
+		if e := r.checkDocumentHead(domain.DocTypeProjectDoc, string(m.ProjectDoc.ID), m.ProjectDoc.CurrentRevisionID, m.ProjectDoc.CurrentRevision); e != nil {
+			return e
+		}
 		return r.save(projectDocRecord(m.ProjectDoc), true)
 	case domain.BusinessMutateRole:
+		if e := r.checkDocumentHead(domain.DocTypeRole, string(m.Role.ID), m.Role.CurrentRevisionID, m.Role.CurrentRevision); e != nil {
+			return e
+		}
 		return r.save(roleRecord(m.Role), true)
 	case domain.BusinessMutateAppointment:
+		if e := r.checkDocumentHead(domain.DocTypeAppointment, string(m.Appointment.ID), m.Appointment.CurrentRevisionID, m.Appointment.CurrentRevision); e != nil {
+			return e
+		}
 		return r.save(appointmentRecord(m.Appointment), true)
 	case domain.BusinessMutateTask:
 		t := m.Task
@@ -194,4 +262,15 @@ func messageRecord(v *domain.Message) record {
 		kind = col("kind", &v.Report)
 	}
 	return record{table: "messages", key: "id", columns: []column{col("id", &v.ID), col("task_id", &v.TaskID), col("sender_type", &v.SenderType), col("sender_id", &v.SenderID), col("target_type", &v.TargetType), col("target_id", &v.TargetID), kind, col("body", &v.Body), js("refs_json", &v.Refs), opt("run_id", &v.RunID), opt("change_id", &v.ChangeID), col("created_at", &v.CreatedAt)}}
+}
+
+func (r *repository) checkDocumentHead(kind domain.DocType, id string, rid domain.RevisionID, number int64) error {
+	v, err := r.Revision(rid)
+	if err != nil {
+		return err
+	}
+	if v.DocType != kind || v.DocID != id || v.RevNum != number {
+		return problem(domain.ErrVersionConflict, "document head must match revision")
+	}
+	return nil
 }

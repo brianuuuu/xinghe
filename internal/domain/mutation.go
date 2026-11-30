@@ -3,6 +3,7 @@ package domain
 type BusinessMutationKind string
 
 const (
+	BusinessDeleteProjectBinding  BusinessMutationKind = "projectBindingDeletion"
 	BusinessMutateProject         BusinessMutationKind = "project"
 	BusinessMutateProjectBinding  BusinessMutationKind = "projectBinding"
 	BusinessMutateProjectDoc      BusinessMutationKind = "projectDoc"
@@ -20,7 +21,7 @@ const (
 
 func (k BusinessMutationKind) Valid() bool {
 	switch k {
-	case BusinessMutateProject, BusinessMutateProjectBinding, BusinessMutateProjectDoc, BusinessMutateRole, BusinessMutateAppointment, BusinessMutateTask, BusinessMutateTaskDraft, BusinessMutateMember, BusinessMutateQuotaPool, BusinessMutateUsageRecord, BusinessMutateAssistantPolicy, BusinessMutateAssistantDraft, BusinessMutateMessage:
+	case BusinessDeleteProjectBinding, BusinessMutateProject, BusinessMutateProjectBinding, BusinessMutateProjectDoc, BusinessMutateRole, BusinessMutateAppointment, BusinessMutateTask, BusinessMutateTaskDraft, BusinessMutateMember, BusinessMutateQuotaPool, BusinessMutateUsageRecord, BusinessMutateAssistantPolicy, BusinessMutateAssistantDraft, BusinessMutateMessage:
 		return true
 	}
 	return false
@@ -29,25 +30,30 @@ func (k BusinessMutationKind) Valid() bool {
 // BusinessMutation is a closed named payload union. Validate before dispatch;
 // validity does not grant authorization or replace transactional fence checks.
 type BusinessMutation struct {
-	Kind            BusinessMutationKind
-	Project         *Project
-	ProjectBinding  *ProjectBinding
-	ProjectDoc      *ProjectDoc
-	Role            *Role
-	Appointment     *Appointment
-	Task            *Task
-	TaskDraft       *TaskDraft
-	Member          *Member
-	QuotaPool       *QuotaPool
-	UsageRecord     *UsageRecord
-	AssistantPolicy *AssistantPolicy
-	AssistantDraft  *AssistantDraft
-	Message         *Message
+	Kind                   BusinessMutationKind
+	ProjectBindingDeletion *ProjectBindingDeletion
+	Project                *Project
+	ProjectBinding         *ProjectBinding
+	ProjectDoc             *ProjectDoc
+	Role                   *Role
+	Appointment            *Appointment
+	Task                   *Task
+	TaskDraft              *TaskDraft
+	Member                 *Member
+	QuotaPool              *QuotaPool
+	UsageRecord            *UsageRecord
+	AssistantPolicy        *AssistantPolicy
+	AssistantDraft         *AssistantDraft
+	Message                *Message
 }
 
 func (m BusinessMutation) Validate() error {
 	n := 0
 	matched := false
+	if m.ProjectBindingDeletion != nil {
+		n++
+		matched = m.Kind == BusinessDeleteProjectBinding
+	}
 	if m.Project != nil {
 		n++
 		matched = matched || m.Kind == BusinessMutateProject

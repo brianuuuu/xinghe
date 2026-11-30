@@ -30,7 +30,7 @@ func (db *DB) View(ctx context.Context, fn func(ReadRepository) error) error {
 		return unavailable("begin snapshot", err)
 	}
 	defer tx.Rollback()
-	r := &readRepository{ctx: ctx, q: tx, active: true}
+	r := &readRepository{ctx: ctx, q: tx, active: true, dataDir: db.dataDir}
 	defer func() { r.active = false }()
 	// Establish the snapshot before invoking user code, even if its first read is delayed.
 	var seq int64
@@ -54,7 +54,7 @@ func (db *DB) Transact(ctx context.Context, cmd domain.CommandContext, fn func(T
 		}
 	}
 	err := immediate(ctx, db, func(c *sql.Conn) error {
-		r := &repository{readRepository: readRepository{ctx: ctx, q: c, active: true}, c: c}
+		r := &repository{readRepository: readRepository{ctx: ctx, q: c, active: true, dataDir: db.dataDir}, c: c}
 		defer func() { r.active = false }()
 		if cmd.IdempotencyKey != "" {
 			var hash, status string

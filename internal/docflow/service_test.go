@@ -76,7 +76,9 @@ func TestPublishReadAndReplay(t *testing.T) {
 	}
 	rev, err := s.ReadRevision(ctx, result.RevisionIDs[0])
 	require(t, err)
-	if rev.RawMarkdown != req.RawMarkdown || rev.ContentSHA256 != hash(req.RawMarkdown) {
+	expectedRaw, err := renderTask(*rev.Structured.Task)
+	require(t, err)
+	if rev.RawMarkdown != expectedRaw || rev.ContentSHA256 != hash(expectedRaw) {
 		t.Fatal(rev)
 	}
 	task, read, err := s.ReadTask(ctx, domain.TaskID(rev.DocID))

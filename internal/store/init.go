@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/brianuuuu/xinghe/internal/domain"
 	"math"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -152,11 +154,22 @@ func seed(ctx context.Context, db *DB) error {
 
 func seedRevision(ctx context.Context, c *sql.Conn, kind, id, name, suffix, markdown, now string) error {
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(markdown)))
-	structured, err := json.Marshal(map[string]any{"schema_version": 1, "document_type": kind, kind + "_id": id, "name": name})
+	changeID, revisionID := "CH-SEED-"+suffix, "REV-SEED-"+suffix+"-1"
+	content := domain.RevisionContent{}
+	created, err := time.Parse(time.RFC3339Nano, now)
+	if err != nil {
+		return err
+	}
+	if kind == "project" {
+		content.Project = &domain.Project{ID: domain.ProjectID(id), Name: name, IsInbox: true, CurrentRevisionID: domain.RevisionID(revisionID), CurrentRevision: 1, CreatedAt: created, UpdatedAt: created, Goal: "接收尚未归属具体项目的任务，由管理员整理与分配。"}
+	}
+	if kind == "role" {
+		content.Role = &domain.Role{ID: domain.RoleID(id), Name: name, CurrentRevisionID: domain.RevisionID(revisionID), CurrentRevision: 1, Responsibilities: seedSection(markdown, "职责"), Principles: seedSection(markdown, "工作原则"), Boundaries: seedSection(markdown, "权限边界")}
+	}
+	structured, err := json.Marshal(content)
 	if err != nil {
 		return integrity("encode seed document", err)
 	}
-	changeID, revisionID := "CH-SEED-"+suffix, "REV-SEED-"+suffix+"-1"
 	after, _ := json.Marshal([]string{revisionID})
 	if _, err := c.ExecContext(ctx, "INSERT INTO changes(id,principal_id,action,entity_type,entity_id,before_refs_json,after_refs_json,reason,request_sha256,created_at) VALUES(?,'system','seed',?,?,'[]',?,'冷启动默认文档',?,?)", changeID, kind, id, string(after), hash, now); err != nil {
 		return unavailable("seed change", err)
@@ -219,4 +232,13 @@ func recoverGeneration(ctx context.Context, b *BootstrapResult) error {
 		b.ServiceGeneration, b.InitCompletedAt, b.UnknownRunsRecovered = generation, now, int(count)
 		return nil
 	})
+}
+
+func seedSection(raw, heading string) string {
+	_, body, ok := strings.Cut(raw, "## "+heading+"\n")
+	if !ok {
+		return ""
+	}
+	body, _, _ = strings.Cut(body, "\n## ")
+	return strings.TrimSpace(body)
 }

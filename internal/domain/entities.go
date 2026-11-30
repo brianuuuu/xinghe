@@ -3,6 +3,10 @@ package domain
 import "time"
 
 type Project struct {
+	Goal              string
+	Background        string
+	ArchiveReason     string
+	SharedDocs        []FixedRef
 	ID                ProjectID
 	Name              string
 	Archived          bool
@@ -21,6 +25,8 @@ type ProjectBinding struct {
 	UpdatedAt        time.Time
 }
 type ProjectDoc struct {
+	Body              string
+	ArtifactRefs      []ArtifactRef
 	ID                string
 	ProjectID         ProjectID
 	Name              string
@@ -29,6 +35,9 @@ type ProjectDoc struct {
 	Archived          bool
 }
 type Role struct {
+	Responsibilities  string
+	Principles        string
+	Boundaries        string
 	ID                RoleID
 	Name              string
 	CurrentRevisionID RevisionID

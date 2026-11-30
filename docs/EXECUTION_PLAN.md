@@ -78,6 +78,8 @@ P0-7 实机验证：Go `go1.27.4 windows/amd64`、`GOTOOLCHAIN=local`、`CGO_ENA
 | **P1-6** | REST 核心接口与 SSE 断点续推 | `internal/server/` | ① 对齐 `ARCHITECTURE.md §7.2` 补齐 P1 全部 REST 端点，以附录 C.3 验证成功/错误信封和 SSE 帧、统一 JSON 信封与错误码映射；② 实现 `GET /api/v1/events` SSE（`<service_generation>:<seq>`、`Last-Event-ID` 独立回放后接实时、15s 心跳、过期/换代下发 `reset_required`）；③ 实现脱敏分页 `GET /runs/{id}/logs` 与受权 `GET /artifacts/{hash}` | P1-5 | SSE 断线重连零漏事件；换代发 `reset_required`；未提供有效引用上下文猜对象哈希返回 `403` |
 | **P1-7** | `web/` 双页面基础前端闭环 | `web/src/` | ① 按 `prototype/launcher.html` 与 `prototype/workbench.html` 拆建 React + strict TS 组件与浅/深/跟随系统语义 Token；② 实现 `api` 客户端（会话/CSRF/幂等键）与 `events` SSE 客户端；③ 打通大厅建项目/绑目录/建成员/发任命与工作台单任务新建/发布/协作/文档/交付/验收/取消闭环 | P1-6 | `tsc --noEmit` 与 `vite build` 零错；无助理时浏览器可端到端操作并实时收到 SSE 刷新；浅/深模式无硬编码色值 |
 
+P1-1 已实现（2026-11-30）：`docflow` 提供项目归档/恢复、目录绑定与显式审批解绑、共享资料、角色和任命版本服务；绑定门禁在事务内拒绝活跃/unknown Run，Windows junction/大小写别名复用真实路径解析并拒绝与运行数据目录重叠。`yaml.v3` 生成五类正式文档，任务发布统一重建受保护头部与规格/摘要分区；草稿原稿不再绕过正式序列化。`ComputeRevisionDiff` 对固定版本计算字段、分区与 unified diff。共享资料和任命更新不追改任务的固定引用；旧种子以只读方式兼容，历史原文与哈希不改写。REST 端点接入仍属于 P1-6。
+
 ### 3.2 P1 退出门槛与故障注入验收矩阵
 - [ ] **双 CLI 实机双态闭环**：分别用真实 Codex CLI 与 Antigravity CLI (agy) 完成「无目录」和「有目录（含普通目录与既有 Git 仓各 1 次）」的 `发布 → 执行 → 交付 → 验收`，禁止仅用 mock 替代。
 - [ ] **8 类必测故障注入全绿**：① 对象落盘后崩溃；② 事务成功后断连丢回包；③ 导出目录失败重试；④ 已引用对象缺失阻断；⑤ 扫描超预算/扫中文件变化；⑥ 运行中修改 `.gitignore`；⑦ `file_scope` 越界与 symlink 逃逸；⑧ 取消与交付并发竞争。

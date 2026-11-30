@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -21,10 +20,21 @@ import (
 type Service struct {
 	transactions store.TxStore
 	objects      store.ObjectStore
+	dataDir      string
 }
 
-func NewService(tx store.TxStore, objects store.ObjectStore) *Service {
-	return &Service{transactions: tx, objects: objects}
+type Option func(*Service)
+
+func WithDataDir(dir string) Option { return func(s *Service) { s.dataDir = dir } }
+func NewService(tx store.TxStore, objects store.ObjectStore, options ...Option) *Service {
+	s := &Service{transactions: tx, objects: objects}
+	if provider, ok := tx.(interface{ DataDir() string }); ok {
+		s.dataDir = provider.DataDir()
+	}
+	for _, option := range options {
+		option(s)
+	}
+	return s
 }
 
 type Attachment struct {
@@ -32,7 +42,8 @@ type Attachment struct {
 	Expectation domain.ObjectExpectation
 }
 type PublishManualTaskRequest struct {
-	Document     domain.TaskDocument
+	Document domain.TaskDocument
+	// RawMarkdown is a draft preview; formal publication renders Document.
 	RawMarkdown  string
 	DraftID      domain.TaskDraftID
 	DraftVersion int64
@@ -251,13 +262,14 @@ func (s *Service) PublishManualTask(ctx context.Context, cmd domain.CommandConte
 		d.Task.BlockEvidenceRefs = nil
 		d.Task.CreatedAt = now
 		d.Task.UpdatedAt = now
-		raw := req.RawMarkdown
-		if raw == "" {
-			raw, err = renderTask(d)
-			if err != nil {
-				return err
-			}
+		// No submitted events exist at initial publication. Caller prose cannot
+		// initialize the server-owned summary or bypass protected frontmatter.
+		d.Summary = ""
+		raw, err := renderTask(d)
+		if err != nil {
+			return err
 		}
+
 		docType := domain.DocTypeTask
 		if d.Task.Kind == domain.TaskKindReview {
 			docType = domain.DocTypeReviewTask
@@ -301,31 +313,6 @@ func (s *Service) PublishManualTask(ctx context.Context, cmd domain.CommandConte
 	})
 }
 
-// JSON is a YAML 1.2 subset: encoding/json safely serializes the minimal header.
-// Full editable YAML sections belong to the P1 document serializer.
-func renderTask(d domain.TaskDocument) (string, error) {
-	header, err := json.Marshal(struct {
-		SchemaVersion int              `json:"schema_version"`
-		TaskID        domain.TaskID    `json:"task_id"`
-		ProjectID     domain.ProjectID `json:"project_id"`
-		Revision      int64            `json:"revision"`
-	}{1, d.Task.ID, d.Task.ProjectID, 1})
-	if err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "---\n%s\n---\n\n# %s\n\n## 目标\n\n%s\n\n## 验收标准\n", header, d.Task.Title, d.Goal)
-	for _, v := range d.AcceptanceCriteria {
-		fmt.Fprintf(&b, "\n- %s", v)
-	}
-	// Include the entire fixed specification, including scope and input identities.
-	spec, err := json.MarshalIndent(d, "", "  ")
-	if err != nil {
-		return "", err
-	}
-	fmt.Fprintf(&b, "\n\n## 固定规格\n\n```json\n%s\n```\n", spec)
-	return b.String(), nil
-}
 func verifyRevision(v domain.Revision) error {
 	if !utf8.ValidString(v.RawMarkdown) || domain.ValidateSHA256Hex(v.ContentSHA256) != nil || hash(v.RawMarkdown) != v.ContentSHA256 {
 		return &domain.AppError{Code: domain.ErrIntegrityError, Message: "revision content hash mismatch"}

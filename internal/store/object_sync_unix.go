@@ -3,10 +3,18 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 )
+
+func openObjectFile(ctx context.Context, path string) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return os.Open(path)
+}
 
 // link atomically publishes without replacing an existing object. The caller
 // removes only its own temporary link after syncing the directory entry.

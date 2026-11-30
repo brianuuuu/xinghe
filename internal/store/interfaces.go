@@ -15,6 +15,8 @@ type TxStore interface {
 	Transact(context.Context, domain.CommandContext, func(TxRepository) error) (domain.CommitResult, error)
 }
 type ReadRepository interface {
+	ProjectBinding(domain.ProjectID) (*domain.ProjectBinding, error)
+	ProjectHasOpenRuns(domain.ProjectID) (bool, error)
 	Task(domain.TaskID) (domain.Task, error)
 	Revision(domain.RevisionID) (domain.Revision, error)
 	Submission(domain.SubmissionID) (domain.Submission, error)

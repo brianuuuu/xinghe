@@ -26,10 +26,11 @@ type OpenOptions struct {
 
 // DB owns the single-writer and bounded read-only pools; SQL handles stay private.
 type DB struct {
-	write *sql.DB
-	read  *sql.DB
-	mu    sync.RWMutex
-	probe SQLiteProbeReport
+	dataDir string
+	write   *sql.DB
+	read    *sql.DB
+	mu      sync.RWMutex
+	probe   SQLiteProbeReport
 }
 
 func Open(ctx context.Context, opts OpenOptions) (*DB, error) {
@@ -46,11 +47,15 @@ func Open(ctx context.Context, opts OpenOptions) (*DB, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, unavailable("create database directory", err)
 	}
+	dataDir, err := canonicalBackupPath(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
 	w, err := openPool(path, false)
 	if err != nil {
 		return nil, err
 	}
-	db := &DB{write: w, probe: buildProbe()}
+	db := &DB{write: w, probe: buildProbe(), dataDir: dataDir}
 	failed := true
 	defer func() {
 		if failed {
@@ -208,3 +213,6 @@ func driverScalar(ctx context.Context, q driver.QueryerContext, statement string
 	}
 	return value, nil
 }
+
+// DataDir is local configuration, never a database handle.
+func (db *DB) DataDir() string { return db.dataDir }
