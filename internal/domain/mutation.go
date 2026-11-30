@@ -140,10 +140,14 @@ type RuntimeMutation struct {
 	WorkdirLock  *WorkdirLock
 	RuntimeAudit *RuntimeAudit
 	// ExpectedRunState is a CAS precondition, not a payload arm.
-	ExpectedRunState RunState
+	ExpectedRunState  RunState
+	ExpectedLockRunID RunID
 }
 
 func (m RuntimeMutation) Validate() error {
+	if m.ExpectedLockRunID != "" && m.Kind != RuntimeMutateWorkdirLock {
+		return &AppError{Code: ErrInvalidRequest, Message: "lock owner precondition requires a workdir mutation"}
+	}
 	if m.ExpectedRunState != "" && (m.Kind != RuntimeMutateRun || !m.ExpectedRunState.Valid()) {
 		return &AppError{Code: ErrInvalidRequest, Message: "run CAS requires a valid expected state"}
 	}

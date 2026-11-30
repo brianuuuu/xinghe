@@ -240,7 +240,7 @@ func (r *repository) ApplyRuntime(m domain.RuntimeMutation) (err error) {
 	case domain.RuntimeMutateLease:
 		return r.save(leaseRecord(m.Lease), true)
 	case domain.RuntimeMutateWorkdirLock:
-		return r.save(workdirLockRecord(m.WorkdirLock), true)
+		return r.mutateWorkdirLock(m)
 	case domain.RuntimeMutateRuntimeAudit:
 		return r.save(runtimeAuditRecord(m.RuntimeAudit), false)
 	case domain.RuntimeMutateRunEvent:

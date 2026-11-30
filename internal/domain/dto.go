@@ -106,14 +106,26 @@ type ArtifactRef struct {
 	Object ObjectRef `yaml:"object"`
 }
 type FilterPolicy struct {
-	Mode           string
-	BindingVersion int64
-	ExcludeRules   []string
-	GitignoreRefs  []ArtifactRef
-	MaxFiles       int64
-	MaxFileBytes   int64
-	MaxTotalBytes  int64
-	MaxDuration    time.Duration
+	EngineVersion   string
+	CaseInsensitive bool
+	RootIdentity    RootIdentity
+	PolicyHash      string
+	HardExcludes    []string
+	SensitiveRules  []string
+	Mode            string
+	BindingVersion  int64
+	ExcludeRules    []string
+	GitignoreRefs   []ArtifactRef
+	MaxFiles        int64
+	MaxFileBytes    int64
+	MaxTotalBytes   int64
+	MaxDuration     time.Duration
+}
+
+type RootIdentity struct {
+	Path   string `json:"path"`
+	Device string `json:"device"`
+	FileID string `json:"file_id"`
 }
 
 // Candidate contains untrusted output plus adapter-collected evidence, never

@@ -20,7 +20,7 @@ func TestMutationPayloads(t *testing.T) {
 			}
 			check(reflect.New(typ).Elem(), false)
 			for i := 1; i < typ.NumField(); i++ {
-				if typ.Field(i).Name == "ExpectedRunState" {
+				if typ.Field(i).Name == "ExpectedRunState" || typ.Field(i).Name == "ExpectedLockRunID" {
 					continue
 				}
 				v := reflect.New(typ).Elem()

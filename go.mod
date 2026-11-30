@@ -3,6 +3,7 @@ module github.com/brianuuuu/xinghe
 go 1.26.0
 
 require (
+	github.com/git-pkgs/gitignore v1.4.0
 	golang.org/x/sys v0.49.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.63.0

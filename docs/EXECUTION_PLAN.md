@@ -82,6 +82,8 @@ P1-1 已实现（2026-11-30）：`docflow` 提供项目归档/恢复、目录绑
 
 P1-2 已实现（2026-11-30）：`member` 提供固定 harness/model、CLI 配置及额度纯策略；`docflow` 提供成员创建/查询/版本 CAS 更新、独立 assign 与原子 Publish+Assign，复用已有任务草稿服务。分配在单事务内裁决依赖、任命、额度与存活 Run，写新 revision、消息、租约、queued Run 和独立 cause_id 的三路 outbox。`WakeupScheduler` 通过注入的 `RunLauncher` 在 queued→starting CAS 提交后启动，持久化进程身份；明确未启动记 failed，无法确认记 unknown，不释放目录锁。Ack 重投、starting 崩溃换代、取消/失效租约延迟唤醒均有 SQLite 集成测试；目录快照与回收器接入仍属于 P1-3/P1-4，REST 装配仍属于 P1-6。CLI 凭据仅允许 `env:NAME` / `keyring:NAME` 符号引用，不允许管理员凭据引用或参数覆盖固定模型。
 
+P1-3 已实现（2026-11-30）：`store.ApplyRuntime` 在写事务内检查所有占用目录的父子重叠，并以持有 Run、epoch、service_generation 和终态校验释放；`runtime` 提供目录锁管理器、纯文件冻结过滤、双遍完整性快照、全量 Diff 与双路径 `file_scope` 门禁。敏感及排除文件仅存变化指纹；过滤源变化返回 `input_changed`，越界保留现场。Windows 实测覆盖 junction/大小写别名并发锁、unknown/过期租约持锁、普通/Git 目录同管道、预算与扫描中增删改故障注入；普通 symlink 用例因主机权限不足跳过，junction 逃逸与硬链接拒收已通过。对象与清单接口供后续 P1-4 回收流程接入，不代表 P1 全部退出门槛已满足。
+
 ### 3.2 P1 退出门槛与故障注入验收矩阵
 - [ ] **双 CLI 实机双态闭环**：分别用真实 Codex CLI 与 Antigravity CLI (agy) 完成「无目录」和「有目录（含普通目录与既有 Git 仓各 1 次）」的 `发布 → 执行 → 交付 → 验收`，禁止仅用 mock 替代。
 - [ ] **8 类必测故障注入全绿**：① 对象落盘后崩溃；② 事务成功后断连丢回包；③ 导出目录失败重试；④ 已引用对象缺失阻断；⑤ 扫描超预算/扫中文件变化；⑥ 运行中修改 `.gitignore`；⑦ `file_scope` 越界与 symlink 逃逸；⑧ 取消与交付并发竞争。
