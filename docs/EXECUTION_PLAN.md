@@ -51,12 +51,16 @@ P0-4 实机验证：Go `go1.27.4 windows/amd64`、`GOTOOLCHAIN=local`、`CGO_ENA
 
 任务包中的新路径是计划交付位置，不表示已有文件；每包同时交付对应目录的 `*_test.go` 或前端测试。P0-4 的事务提交必须包含 changes、幂等结果和 outbox，并验证 exporter/sse/runtime_wakeup 三个独立 CAS 连续水位；失败整体回滚。删除拒绝测试仅在明确审批的隔离测试对象上执行，不对运行库试删，也不自动清理数据库。
 
+P0-7 已实现（2026-11-30）：`store.BackupManager` 复用 Online Backup API，只读打开备份库完成完整性、外键与递归对象闭包核验，按 SHA-256 排序生成并持久化完成清单；失败产物保留。Windows 备份目录使用当前服务账号独占的可继承 DACL。恢复仅接受独立的新位置或空目录，解析 Windows junction/大小写别名后拒绝双向目录重叠；先验库及对象，再持有目标独占锁复制并复用 Bootstrap 换代、撤会话/租约、保留未知 Run 的目录锁，现服务不切换。备份请求返回 `202 queued`，审计和接受响应原子持久化；恢复请求在本次核验执行结束后返回 `202 completed` 及新代号，同键精确重放，未决恢复不自动重做。备份查询结合审计与磁盘清单，旧代中断作业显示失败。所有接口经管理员认证和既有 Host/Origin/CSRF/幂等门禁。新增测试数据库与失败备份保留在测试日志记录的临时目录，不自动删除。
+
+P0-7 实机验证：Go `go1.27.4 windows/amd64`、`GOTOOLCHAIN=local`、`CGO_ENABLED=0`；SQLite `3.54.1`、驱动 `modernc.org/sqlite v1.63.0`，完整 source_id 与 P0-2 受审值一致。`go build ./...`、`go vet ./...`、store/server 详细测试及全仓测试（含 19 条 DAG 门禁）通过；本次修改文件 gofmt 干净，未改动的 `internal/runtime/doc.go` 保留原格式差异。Windows junction 与大小写别名用例通过；普通 symlink 创建因系统权限不可用，测试已记录。其余 P0 退出项仍须按各自实机证据单独确认。
+
 ### 2.2 P0 退出门槛
 - [ ] Windows 无 CGO 构建通过，且留存 `go version`、驱动版本、`sqlite_source_id()` 的 WAL-reset 修复核验记录。
 - [ ] 冷启动中断重入测试、双实例锁互斥测试、7 张不可变表触发器测试、19 条依赖 DAG 测试全部通过。
 - [ ] 同键重放、异体冲突 409、对象落盘失败零脏引用、旧代/旧 epoch 拒绝测试全部通过。
 - [ ] Windows 实机验证 Codex CLI 与 Antigravity CLI (agy) 原生入口、中文空格路径、长 `stdin` 与 Job Object 孙进程清理。
-- [ ] 一致性备份与新位置恢复演练实机通过。
+- [x] 一致性备份与新位置恢复演练实机通过（P0-7；活跃 WAL、递归闭包、换代失效、保锁、原主库文件哈希不变及 HTTP 幂等已验证）。
 
 ---
 

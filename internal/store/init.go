@@ -53,6 +53,12 @@ func Bootstrap(ctx context.Context, opts BootstrapOptions) (*BootstrapResult, er
 	if err != nil {
 		return nil, err
 	}
+	return bootstrapLocked(ctx, opts, lock)
+}
+
+// bootstrapLocked takes ownership of a lock already reserved by restore.
+func bootstrapLocked(ctx context.Context, opts BootstrapOptions, lock *InstanceLock) (*BootstrapResult, error) {
+	var err error
 	b := &BootstrapResult{Lock: lock}
 	success := false
 	defer func() {

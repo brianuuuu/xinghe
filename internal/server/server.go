@@ -15,6 +15,7 @@ type Config struct {
 	Hosts               []string
 	Origins             []string
 	Sessions            store.SessionStore
+	Backups             store.BackupStore
 	Flow                *docflow.Service
 	Processes           *runtime.ProcessManager
 	Probe               store.SQLiteProbeReport

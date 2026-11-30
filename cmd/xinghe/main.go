@@ -52,6 +52,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	backups, err := store.NewBackupManager(boot.DB, *dataDir)
+	if err != nil {
+		return err
+	}
+	defer backups.Close()
 	flow := docflow.NewService(boot.DB, objects)
 	processes := runtime.NewProcessManager()
 	credential := server.RandomCredential()
@@ -60,7 +65,7 @@ func run() error {
 		return err
 	}
 	log.Printf("bootstrap credential file: %s", credentialPath)
-	srv := server.New(server.Config{Hosts: []string{*addr, "127.0.0.1:5173"}, Origins: []string{"http://" + *addr, "http://127.0.0.1:5173"}, Sessions: boot.DB, Flow: flow, Processes: processes, Probe: boot.Probe, BootstrapCredential: credential})
+	srv := server.New(server.Config{Hosts: []string{*addr, "127.0.0.1:5173"}, Origins: []string{"http://" + *addr, "http://127.0.0.1:5173"}, Sessions: boot.DB, Backups: backups, Flow: flow, Processes: processes, Probe: boot.Probe, BootstrapCredential: credential})
 	credential = ""
 
 	httpServer := &http.Server{Addr: *addr, Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}

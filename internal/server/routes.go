@@ -66,6 +66,10 @@ func taskDTO(t domain.Task) any {
 func (s *Server) route(w http.ResponseWriter, r *http.Request, a store.AdminSession) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/")
 	parts := strings.Split(path, "/")
+	if parts[0] == "backups" {
+		s.backupRoute(w, r, a, parts)
+		return
+	}
 	id := ""
 	if len(parts) > 1 {
 		id = parts[1]

@@ -57,3 +57,13 @@ type SessionStore interface {
 }
 
 var _ SessionStore = (*DB)(nil)
+
+// BackupStore is the only server-facing backup capability; no SQL is exposed.
+type BackupStore interface {
+	ListBackups(context.Context) ([]BackupJob, error)
+	GetBackup(context.Context, string) (BackupJob, error)
+	RequestBackup(context.Context, domain.CommandContext, string) (BackupJob, error)
+	RestoreBackupCommand(context.Context, domain.CommandContext, string, string, bool) (RestoreResult, error)
+}
+
+var _ BackupStore = (*BackupManager)(nil)
