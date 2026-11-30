@@ -1,0 +1,268 @@
+package server
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/brianuuuu/xinghe/internal/docflow"
+	"github.com/brianuuuu/xinghe/internal/domain"
+	"github.com/brianuuuu/xinghe/internal/store"
+)
+
+func decode(w http.ResponseWriter, r *http.Request, v any) error {
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	d.DisallowUnknownFields()
+	if e := d.Decode(v); e != nil {
+		return failure(domain.ErrInvalidRequest)
+	}
+	if e := d.Decode(new(any)); e != io.EOF {
+		return failure(domain.ErrInvalidRequest)
+	}
+	return nil
+}
+
+type fields struct {
+	Title              *string          `json:"title,omitempty"`
+	Goal               *string          `json:"goal,omitempty"`
+	AcceptanceCriteria *[]string        `json:"acceptance_criteria,omitempty"`
+	Kind               *domain.TaskKind `json:"kind,omitempty"`
+}
+type writeRequest struct {
+	ProjectID       domain.ProjectID `json:"project_id,omitempty"`
+	ExpectedVersion *int64           `json:"expected_version,omitempty"`
+	Partial         fields           `json:"partial_fields,omitempty"`
+	Patch           fields           `json:"patch,omitempty"`
+	Spec            fields           `json:"spec,omitempty"`
+	RawMarkdown     *string          `json:"raw_markdown,omitempty"`
+	Assign          bool             `json:"assign,omitempty"`
+}
+
+func apply(d *domain.TaskDocument, f fields) {
+	if f.Title != nil {
+		d.Task.Title = *f.Title
+	}
+	if f.Goal != nil {
+		d.Goal = *f.Goal
+	}
+	if f.AcceptanceCriteria != nil {
+		d.AcceptanceCriteria = *f.AcceptanceCriteria
+	}
+	if f.Kind != nil {
+		d.Task.Kind = *f.Kind
+	}
+}
+func draftDTO(d domain.TaskDraft) any {
+	return map[string]any{"draft_id": d.ID, "project_id": d.ProjectID, "version": d.Version, "status": d.Status, "raw_markdown": d.RawMarkdown, "draft_json": map[string]any{"title": d.Draft.Task.Title, "goal": d.Draft.Goal, "acceptance_criteria": d.Draft.AcceptanceCriteria, "kind": d.Draft.Task.Kind}}
+}
+func taskDTO(t domain.Task) any {
+	return map[string]any{"task_id": t.ID, "project_id": t.ProjectID, "title": t.Title, "business_state": t.BusinessState, "revision_id": t.CurrentRevisionID, "current_revision": t.CurrentRevision, "spec_revision": t.SpecRevision}
+}
+func (s *Server) route(w http.ResponseWriter, r *http.Request, a store.AdminSession) {
+	path := strings.TrimPrefix(r.URL.Path, "/api/v1/")
+	parts := strings.Split(path, "/")
+	id := ""
+	if len(parts) > 1 {
+		id = parts[1]
+	}
+	done := func(status int, data any, e error) { s.respond(w, r, status, data, e) }
+	if path == "auth/session" {
+		switch r.Method {
+		case "GET":
+			done(200, map[string]any{"principal_id": a.PrincipalID, "expires_at": a.ExpiresAt, "service_generation": a.ServiceGeneration}, nil)
+		case "DELETE":
+			at, e := s.cfg.Sessions.RevokeAdminSessionCommand(r.Context(), a.ID, time.Now(), domain.CommandContext{PrincipalID: a.PrincipalID, IdempotencyKey: r.Header.Get("Idempotency-Key"), RequestSHA256: digest("DELETE\n/api/v1/auth/session\n" + string(a.ID))})
+			if e == nil {
+				http.SetCookie(w, &http.Cookie{Name: "xinghe_session", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil})
+			}
+			done(200, map[string]any{"revoked_at": at}, e)
+		default:
+			done(0, nil, failure(domain.ErrNotFound))
+		}
+		return
+	}
+	if r.Method == "GET" {
+		switch {
+		case path == "health":
+			at, e := s.cfg.Sessions.InitCompletedAt(r.Context())
+			if e != nil {
+				done(0, nil, e)
+				return
+			}
+			version, e := s.cfg.Sessions.DataFormatVersion(r.Context())
+			done(200, map[string]any{"readiness": "ready", "init_completed_at": at, "data_format_version": version, "service_generation": a.ServiceGeneration, "sqlite_probe": s.cfg.Probe, "degraded_reasons": []string{}}, e)
+		case path == "projects" || path == "drafts" || path == "tasks":
+			limit := 50
+			if raw := r.URL.Query().Get("limit"); raw != "" {
+				n, e := strconv.Atoi(raw)
+				if e != nil || n < 1 || n > 200 {
+					done(0, nil, failure(domain.ErrInvalidRequest))
+					return
+				}
+				limit = n
+			}
+			kind := domain.ListProjects
+			if path == "drafts" {
+				kind = domain.ListTaskDrafts
+			}
+			if path == "tasks" {
+				kind = domain.ListTasks
+			}
+			q := domain.ListQuery{Kind: kind, ProjectID: domain.ProjectID(r.URL.Query().Get("project_id")), Limit: limit, Cursor: r.URL.Query().Get("cursor")}
+			scope := path + "\n" + string(q.ProjectID)
+			if q.Cursor != "" {
+				raw, e := base64.RawURLEncoding.DecodeString(q.Cursor)
+				pair := strings.SplitN(string(raw), "\n", 2)
+				if e != nil || len(pair) != 2 || pair[0] != digest(scope) {
+					done(0, nil, failure(domain.ErrInvalidRequest))
+					return
+				}
+				q.Cursor = pair[1]
+			}
+			p, e := s.cfg.Flow.List(r.Context(), q)
+			if p.NextCursor != "" {
+				p.NextCursor = base64.RawURLEncoding.EncodeToString([]byte(digest(scope) + "\n" + p.NextCursor))
+			}
+			items := []any{}
+			for _, v := range p.Projects {
+				items = append(items, map[string]any{"project_id": v.ID, "name": v.Name, "is_inbox": v.IsInbox})
+			}
+			for _, v := range p.TaskDrafts {
+				items = append(items, draftDTO(v))
+			}
+			for _, v := range p.Tasks {
+				items = append(items, taskDTO(v))
+			}
+			done(200, map[string]any{"items": items, "next_cursor": p.NextCursor, "read_at_seq": p.ReadAtSeq}, e)
+		case len(parts) == 2 && id != "" && parts[0] == "drafts":
+			d, seq, e := s.cfg.Flow.GetTaskDraftAtSeq(r.Context(), domain.TaskDraftID(id))
+			data := draftDTO(d).(map[string]any)
+			data["read_at_seq"] = seq
+			done(200, data, e)
+		case len(parts) == 2 && id != "" && parts[0] == "tasks":
+			t, _, seq, e := s.cfg.Flow.ReadTaskAtSeq(r.Context(), domain.TaskID(id))
+			data := taskDTO(t).(map[string]any)
+			data["read_at_seq"] = seq
+			done(200, data, e)
+		case len(parts) == 2 && id != "" && parts[0] == "revisions":
+			format := r.URL.Query().Get("format")
+			if format != "" && format != "json" && format != "markdown" {
+				done(0, nil, failure(domain.ErrInvalidRequest))
+				return
+			}
+			v, seq, e := s.cfg.Flow.ReadRevisionAtSeq(r.Context(), domain.RevisionID(id))
+			if e != nil {
+				done(0, nil, e)
+				return
+			}
+			if format == "markdown" {
+				w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+				w.Header().Set("Content-Disposition", "attachment; filename=revision.md")
+				_, _ = io.WriteString(w, v.RawMarkdown)
+				return
+			}
+			done(200, map[string]any{"revision_id": v.ID, "raw_markdown": v.RawMarkdown, "structured": v.Structured, "content_sha256": v.ContentSHA256, "read_at_seq": seq}, nil)
+		default:
+			done(0, nil, failure(domain.ErrNotFound))
+		}
+		return
+	}
+	var b writeRequest
+	if e := decode(w, r, &b); e != nil {
+		done(0, nil, e)
+		return
+	}
+	// Typed canonical JSON removes whitespace and key-order differences; identities
+	// and method/path are included while credentials and CSRF are never included.
+	canonical, _ := json.Marshal(b)
+	canonicalPath := "/api/v1/" + parts[0]
+	for _, part := range parts[1:] {
+		canonicalPath += "/" + url.PathEscape(part)
+	}
+	cmd := domain.CommandContext{PrincipalID: a.PrincipalID, Permissions: domain.PermissionSnapshot{PrincipalID: a.PrincipalID, SessionID: a.ID, IsAdmin: true, ServiceGeneration: a.ServiceGeneration, ExpiresAt: a.ExpiresAt}, IdempotencyKey: r.Header.Get("Idempotency-Key"), RequestSHA256: digest(r.Method + "\n" + canonicalPath + "\n" + string(canonical))}
+	if b.Assign {
+		done(0, nil, failure(domain.ErrUnsupportedCapability))
+		return
+	}
+	if path == "drafts" && r.Method == "POST" {
+		did := domain.TaskDraftID("D-" + digest(string(a.PrincipalID)+"\n"+cmd.IdempotencyKey))
+		d := domain.TaskDraft{ID: did, ProjectID: b.ProjectID, Version: 1}
+		if d.ProjectID == "" {
+			d.ProjectID = "P-inbox"
+		}
+		apply(&d.Draft, b.Partial)
+		d.Draft.Task.ProjectID = d.ProjectID
+		if b.RawMarkdown != nil {
+			d.RawMarkdown = *b.RawMarkdown
+		}
+		_, e := s.cfg.Flow.SaveTaskDraft(r.Context(), cmd, d)
+		done(201, map[string]any{"draft_id": did, "version": 1}, e)
+		return
+	}
+	if parts[0] == "drafts" && id != "" && (len(parts) == 2 || len(parts) == 3 && parts[2] == "publish") {
+		if b.ExpectedVersion == nil || *b.ExpectedVersion < 1 {
+			done(0, nil, failure(domain.ErrPreconditionRequired))
+			return
+		}
+		v := *b.ExpectedVersion
+		if r.Method == "DELETE" && len(parts) == 2 {
+			_, e := s.cfg.Flow.DiscardTaskDraft(r.Context(), cmd, domain.TaskDraftID(id), v)
+			done(200, map[string]any{"draft_id": id, "version": v + 1, "status": "discarded"}, e)
+			return
+		}
+		d, e := s.cfg.Flow.GetTaskDraft(r.Context(), domain.TaskDraftID(id))
+		if e != nil {
+			done(0, nil, e)
+			return
+		}
+		if r.Method == "PATCH" && len(parts) == 2 {
+			d.Version = v + 1
+			apply(&d.Draft, b.Patch)
+			if b.RawMarkdown != nil {
+				d.RawMarkdown = *b.RawMarkdown
+			}
+			_, e = s.cfg.Flow.SaveTaskDraft(r.Context(), cmd, d)
+			done(200, map[string]any{"draft_id": id, "version": v + 1}, e)
+			return
+		}
+		if r.Method == "POST" && len(parts) == 3 {
+			d.Draft.Task.ProjectID = d.ProjectID
+			result, e := s.cfg.Flow.PublishManualTask(r.Context(), cmd, docflow.PublishManualTaskRequest{Document: d.Draft, RawMarkdown: d.RawMarkdown, DraftID: d.ID, DraftVersion: v})
+			s.published(w, r, result, e)
+			return
+		}
+	}
+	if path == "tasks" && r.Method == "POST" {
+		d := domain.TaskDocument{}
+		apply(&d, b.Spec)
+		d.Task.ProjectID = b.ProjectID
+		if d.Task.ProjectID == "" {
+			d.Task.ProjectID = "P-inbox"
+		}
+		raw := ""
+		if b.RawMarkdown != nil {
+			raw = *b.RawMarkdown
+		}
+		result, e := s.cfg.Flow.PublishManualTask(r.Context(), cmd, docflow.PublishManualTaskRequest{Document: d, RawMarkdown: raw})
+		s.published(w, r, result, e)
+		return
+	}
+	done(0, nil, failure(domain.ErrNotFound))
+}
+func (s *Server) published(w http.ResponseWriter, r *http.Request, result domain.CommitResult, e error) {
+	if e != nil {
+		s.respond(w, r, 0, nil, e)
+		return
+	}
+	if len(result.RevisionIDs) == 0 {
+		s.respond(w, r, 0, nil, failure(domain.ErrIntegrityError))
+		return
+	}
+	v, e := s.cfg.Flow.ReadRevision(r.Context(), result.RevisionIDs[0])
+	s.respond(w, r, 201, map[string]any{"task_id": v.DocID, "revision_id": v.ID, "change_id": result.ChangeID, "current_revision": v.RevNum, "spec_revision": v.SpecRevision}, e)
+}

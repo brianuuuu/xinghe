@@ -65,10 +65,19 @@ func (s *Service) SaveTaskDraft(ctx context.Context, cmd domain.CommandContext, 
 	d.UpdatedAt = time.Now().UTC()
 	cmd.ExpectedVersions = append(append([]domain.VersionExpectation(nil), cmd.ExpectedVersions...), domain.VersionExpectation{Target: domain.VersionTaskDraft, DocID: string(d.ID), Version: d.Version - 1})
 	return s.transactions.Transact(ctx, cmd, func(r store.TxRepository) error {
+		if cmd.Permissions.SessionID != "" {
+			if _, e := r.Authority(domain.AuthorityQuery{PrincipalID: cmd.PrincipalID, SessionID: cmd.Permissions.SessionID}); e != nil {
+				return e
+			}
+		}
+
 		if d.Version > 1 {
 			a, err := r.Authority(domain.AuthorityQuery{TaskDraftID: d.ID})
 			if err != nil {
 				return err
+			}
+			if a.TaskDraft.Status != domain.TaskDraftStatusEditing {
+				return &domain.AppError{Code: domain.ErrInvalidTransition, Message: "draft is not editable"}
 			}
 			d.CreatedBy = a.TaskDraft.CreatedBy
 		}
@@ -173,6 +182,12 @@ func (s *Service) PublishManualTask(ctx context.Context, cmd domain.CommandConte
 		cmd.ExpectedVersions = append(append([]domain.VersionExpectation(nil), cmd.ExpectedVersions...), domain.VersionExpectation{Target: domain.VersionTaskDraft, DocID: string(req.DraftID), Version: req.DraftVersion})
 	}
 	return s.transactions.Transact(ctx, cmd, func(r store.TxRepository) error {
+		if cmd.Permissions.SessionID != "" {
+			if _, e := r.Authority(domain.AuthorityQuery{PrincipalID: cmd.PrincipalID, SessionID: cmd.Permissions.SessionID}); e != nil {
+				return e
+			}
+		}
+
 		projects, err := r.List(domain.ListQuery{Kind: domain.ListProjects, ProjectID: d.Task.ProjectID, Limit: 1})
 		if err != nil {
 			return err
@@ -263,6 +278,9 @@ func (s *Service) PublishManualTask(ctx context.Context, cmd domain.CommandConte
 				return e
 			}
 			draft := a.TaskDraft
+			if draft.Status != domain.TaskDraftStatusEditing {
+				return &domain.AppError{Code: domain.ErrInvalidTransition, Message: "draft is not editable"}
+			}
 			if draft.ProjectID != d.Task.ProjectID {
 				return invalid("draft project differs from published task")
 			}
@@ -314,18 +332,31 @@ func verifyRevision(v domain.Revision) error {
 	}
 	return nil
 }
-func (s *Service) ReadRevision(ctx context.Context, id domain.RevisionID) (v domain.Revision, err error) {
+func (s *Service) ReadRevision(ctx context.Context, id domain.RevisionID) (domain.Revision, error) {
+	v, _, e := s.ReadRevisionAtSeq(ctx, id)
+	return v, e
+}
+func (s *Service) ReadRevisionAtSeq(ctx context.Context, id domain.RevisionID) (v domain.Revision, seq int64, err error) {
 	err = s.transactions.View(ctx, func(r store.ReadRepository) error {
 		var e error
 		v, e = r.Revision(id)
 		if e != nil {
 			return e
 		}
-		return verifyRevision(v)
+		if e := verifyRevision(v); e != nil {
+			return e
+		}
+		a, e := r.Authority(domain.AuthorityQuery{})
+		seq = a.ReadAtSeq
+		return e
 	})
 	return
 }
-func (s *Service) ReadTask(ctx context.Context, id domain.TaskID) (t domain.Task, v domain.Revision, err error) {
+func (s *Service) ReadTask(ctx context.Context, id domain.TaskID) (domain.Task, domain.Revision, error) {
+	t, v, _, e := s.ReadTaskAtSeq(ctx, id)
+	return t, v, e
+}
+func (s *Service) ReadTaskAtSeq(ctx context.Context, id domain.TaskID) (t domain.Task, v domain.Revision, seq int64, err error) {
 	err = s.transactions.View(ctx, func(r store.ReadRepository) error {
 		var e error
 		t, e = r.Task(id)
@@ -339,7 +370,62 @@ func (s *Service) ReadTask(ctx context.Context, id domain.TaskID) (t domain.Task
 		if v.DocID != string(t.ID) || v.RevNum != t.CurrentRevision || v.SpecRevision != t.SpecRevision {
 			return &domain.AppError{Code: domain.ErrIntegrityError, Message: "task head mismatch"}
 		}
-		return verifyRevision(v)
+		if e := verifyRevision(v); e != nil {
+			return e
+		}
+		a, e := r.Authority(domain.AuthorityQuery{})
+		seq = a.ReadAtSeq
+		return e
 	})
 	return
+}
+
+func (s *Service) GetTaskDraft(ctx context.Context, id domain.TaskDraftID) (domain.TaskDraft, error) {
+	d, _, e := s.GetTaskDraftAtSeq(ctx, id)
+	return d, e
+}
+func (s *Service) GetTaskDraftAtSeq(ctx context.Context, id domain.TaskDraftID) (d domain.TaskDraft, seq int64, err error) {
+	err = s.transactions.View(ctx, func(r store.ReadRepository) error {
+		a, e := r.Authority(domain.AuthorityQuery{TaskDraftID: id})
+		if e == nil {
+			d = *a.TaskDraft
+			seq = a.ReadAtSeq
+		}
+		return e
+	})
+	return
+}
+func (s *Service) List(ctx context.Context, q domain.ListQuery) (p domain.Page, err error) {
+	err = s.transactions.View(ctx, func(r store.ReadRepository) error { var e error; p, e = r.List(q); return e })
+	return
+}
+func (s *Service) DiscardTaskDraft(ctx context.Context, cmd domain.CommandContext, id domain.TaskDraftID, version int64) (domain.CommitResult, error) {
+	cmd.ExpectedVersions = append(cmd.ExpectedVersions, domain.VersionExpectation{Target: domain.VersionTaskDraft, DocID: string(id), Version: version})
+	return s.transactions.Transact(ctx, cmd, func(r store.TxRepository) error {
+		if cmd.Permissions.SessionID != "" {
+			if _, e := r.Authority(domain.AuthorityQuery{PrincipalID: cmd.PrincipalID, SessionID: cmd.Permissions.SessionID}); e != nil {
+				return e
+			}
+		}
+
+		a, e := r.Authority(domain.AuthorityQuery{TaskDraftID: id})
+		if e != nil {
+			return e
+		}
+		d := a.TaskDraft
+		if d.Status != domain.TaskDraftStatusEditing {
+			return &domain.AppError{Code: domain.ErrInvalidTransition, Message: "draft is not editable"}
+		}
+		d.Status = domain.TaskDraftStatusDiscarded
+		d.Version++
+		d.UpdatedAt = time.Now().UTC()
+		cid, e := newID("CH-")
+		if e != nil {
+			return e
+		}
+		if e = r.AppendChange(domain.Change{ID: domain.ChangeID(cid), PrincipalID: cmd.PrincipalID, Action: "discard_task_draft", EntityType: domain.DocTypeTask, EntityID: string(id), RequestSHA256: cmd.RequestSHA256, CreatedAt: d.UpdatedAt}); e != nil {
+			return e
+		}
+		return r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateTaskDraft, TaskDraft: d})
+	})
 }

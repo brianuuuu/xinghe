@@ -1,34 +1,28 @@
 import { useEffect, useState } from 'react'
-
-type Health = { status: string; service: string; data_dir: string; time: string }
-
+import { api, APIError, clearSession, login, markdown } from './lib/api'
+import { savedTheme, setTheme, Theme } from './lib/theme'
+import './styles/theme.css'
+type Fields = {title: string; goal: string; acceptance_criteria: string[] | null}
+type Draft = {draft_id: string; project_id: string; version: number; status: string; draft_json: Fields; raw_markdown: string}
+type Task = {task_id: string; title: string; revision_id: string}
+type Project = {project_id: string; name: string}
+type Page<T> = {items: T[]; next_cursor: string}
 export default function App() {
-  const [health, setHealth] = useState<Health | null>(null)
-  const [err, setErr] = useState<string>('')
-
-  useEffect(() => {
-    fetch('/api/health')
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then(setHealth)
-      .catch((e: Error) => setErr(e.message))
-  }, [])
-
-  return (
-    <main style={{ fontFamily: 'system-ui, sans-serif', padding: 24, maxWidth: 720 }}>
-      <h1 style={{ marginBottom: 8 }}>星河（Xinghe）工作台</h1>
-      <p style={{ color: '#6b7280', marginBottom: 16 }}>
-        可视化工作台 + 多 harness Agent 协同框架（前端骨架）
-      </p>
-      <section style={{ padding: 14, border: '1px solid #e5e7eb', borderRadius: 8 }}>
-        <strong>后端连接状态（/api/health）：</strong>
-        {health ? (
-          <pre style={{ marginTop: 8, fontSize: 12 }}>{JSON.stringify(health, null, 2)}</pre>
-        ) : (
-          <p style={{ marginTop: 8, color: err ? '#dc2626' : '#6b7280' }}>
-            {err ? `未连接（${err}），请先运行 go run ./cmd/xinghe` : '检测中…'}
-          </p>
-        )}
-      </section>
-    </main>
-  )
+ const [theme, chooseTheme] = useState<Theme>(savedTheme), [signed, setSigned] = useState(false), [credential, setCredential] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false)
+ const [health, setHealth] = useState(''), [projects, setProjects] = useState<Project[]>([]), [project, setProject] = useState('P-inbox'), [drafts, setDrafts] = useState<Draft[]>([]), [tasks, setTasks] = useState<Task[]>([]), [draft, setDraft] = useState<Draft | null>(null)
+ const [title, setTitle] = useState(''), [goal, setGoal] = useState(''), [criteria, setCriteria] = useState(''), [raw, setRaw] = useState(''), [preview, setPreview] = useState<string | null>(null)
+ useEffect(() => { setTheme(theme) }, [theme])
+ async function all<T>(path: string): Promise<T[]> { const items: T[] = []; let cursor = ''; do { const p = await api<Page<T>>(path + (path.includes('?') ? '&' : '?') + 'cursor=' + encodeURIComponent(cursor)); items.push(...p.items); cursor = p.next_cursor } while(cursor); return items }
+ async function refresh() { const [h,p,d,t] = await Promise.all([api<{readiness:string}>('/health'),all<Project>('/projects'),all<Draft>('/drafts?project_id='+encodeURIComponent(project)),all<Task>('/tasks?project_id='+encodeURIComponent(project))]); setHealth(h.readiness);setProjects(p);setDrafts(d.filter(v=>v.status==='editing'));setTasks(t) }
+ async function act(fn: () => Promise<void>) { setBusy(true);setError('');try {await fn()}catch(e){setError(e instanceof Error ? e.message : '操作失败');if(e instanceof APIError && e.code==='unauthorized'){setSigned(false);clearSession()}}finally{setBusy(false)} }
+ useEffect(()=>{void act(async()=>{try{await api('/auth/session');setSigned(true)}catch(e){if(e instanceof APIError && e.code==='unauthorized'){setSigned(false);clearSession();return}throw e}})},[])
+ useEffect(()=>{if(signed)void act(refresh)},[signed,project])
+ function edit(d: Draft | null) {setDraft(d);setTitle(d?.draft_json.title ?? '');setGoal(d?.draft_json.goal ?? '');setCriteria(d?.draft_json.acceptance_criteria?.join('\n') ?? '');setRaw(d?.raw_markdown ?? '')}
+ async function save(): Promise<Draft> { const fields = {title,goal,acceptance_criteria:criteria.split('\n').map(v=>v.trim()).filter(Boolean)}; const result = draft ? await api<{draft_id:string}>(`/drafts/${draft.draft_id}`,'PATCH',{expected_version:draft.version,patch:fields,raw_markdown:raw}) : await api<{draft_id:string}>('/drafts','POST',{project_id:project,partial_fields:fields,raw_markdown:raw});const d=await api<Draft>(`/drafts/${result.draft_id}`);edit(d);await refresh();return d }
+ const picker=<select aria-label="主题" value={theme} onChange={e=>chooseTheme(e.target.value as Theme)}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select>
+ return <><header><strong>星河</strong>{signed&&<span className="badge">{health==='ready'?'就绪':'连接中'}</span>}<span className="spacer"/>{picker}{signed&&<button disabled={busy} onClick={()=>void act(async()=>{await api('/auth/session','DELETE');clearSession();setSigned(false);edit(null);setPreview(null)})}>登出</button>}</header>{error&&<div className="error" role="alert">{error}</div>}
+ {!signed?<form className="login" onSubmit={e=>{e.preventDefault();void act(async()=>{await login(credential);setCredential('');setSigned(true)})}}><h1>登录工作台</h1><label>本机一次性凭据<input type="password" autoComplete="off" required value={credential} onChange={e=>setCredential(e.target.value)}/></label><button className="primary" disabled={busy}>登录</button></form>:<main className="layout"><aside><h2>项目</h2><nav>{projects.map(p=><button key={p.project_id} aria-pressed={project===p.project_id} disabled={busy} onClick={()=>{setProject(p.project_id);edit(null)}}>{p.name}</button>)}</nav><h2>草稿</h2><button className="item" disabled={busy} onClick={()=>edit(null)}>＋ 新建草稿</button>{drafts.map(d=><button className="item" key={d.draft_id} disabled={busy} onClick={()=>void act(async()=>edit(await api<Draft>(`/drafts/${d.draft_id}`)))}>{d.draft_json.title||'未命名草稿'}</button>)}</aside>
+ <section className="editor"><h2>{draft?'编辑草稿':'新建任务'}</h2><fieldset disabled={busy} style={{border:0,padding:0,margin:0}}><label>标题<input value={title} onChange={e=>setTitle(e.target.value)}/></label><label>目标<textarea value={goal} onChange={e=>setGoal(e.target.value)}/></label><label>验收标准<textarea value={criteria} onChange={e=>setCriteria(e.target.value)}/></label><label>Markdown 原稿<textarea value={raw} onChange={e=>setRaw(e.target.value)}/></label></fieldset><div className="actions"><button disabled={busy} onClick={()=>void act(async()=>{await save()})}>保存草稿</button><button className="primary" disabled={busy} onClick={()=>void act(async()=>{const d=await save();await api(`/drafts/${d.draft_id}/publish`,'POST',{expected_version:d.version,assign:false});edit(null);await refresh()})}>发布任务</button>{draft&&<button className="danger" disabled={busy} onClick={()=>void act(async()=>{await api(`/drafts/${draft.draft_id}`,'DELETE',{expected_version:draft.version});edit(null);await refresh()})}>丢弃</button>}</div></section>
+ <section className="tasks"><h2>已发布任务</h2>{tasks.map(t=><button className="item" key={t.task_id} disabled={busy} onClick={()=>void act(async()=>setPreview(await markdown(t.revision_id)))}>{t.title}</button>)}</section></main>}
+ {preview!==null&&<div className="overlay" onClick={()=>setPreview(null)}><section className="drawer" role="dialog" aria-modal="true" aria-label="Markdown 原稿" onClick={e=>e.stopPropagation()}><button autoFocus onClick={()=>setPreview(null)}>关闭</button><h2>Markdown 原稿</h2><pre>{preview}</pre></section></div>}</>
 }

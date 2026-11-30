@@ -11,6 +11,7 @@ func (r *readRepository) List(q domain.ListQuery) (p domain.Page, err error) {
 	}
 	var m record
 	var appendRow func()
+	var draft domain.TaskDraft
 	var task domain.Task
 	var project domain.Project
 	var revision domain.Revision
@@ -20,6 +21,9 @@ func (r *readRepository) List(q domain.ListQuery) (p domain.Page, err error) {
 	var message domain.Message
 	var decision domain.AssistantDraft
 	switch q.Kind {
+	case domain.ListTaskDrafts:
+		m = taskDraftRecord(&draft)
+		appendRow = func() { p.TaskDrafts = append(p.TaskDrafts, draft) }
 	case domain.ListProjects:
 		m = projectRecord(&project)
 		appendRow = func() { p.Projects = append(p.Projects, project) }
@@ -58,7 +62,7 @@ func (r *readRepository) List(q domain.ListQuery) (p domain.Page, err error) {
 		switch q.Kind {
 		case domain.ListProjects:
 			where += " AND id=?"
-		case domain.ListTasks:
+		case domain.ListTasks, domain.ListTaskDrafts:
 			where += " AND project_id=?"
 		default:
 			return p, problem(domain.ErrInvalidRequest, "project filter unsupported")

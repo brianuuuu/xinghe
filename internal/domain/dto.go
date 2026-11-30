@@ -365,6 +365,7 @@ type AuthoritySnapshot struct {
 type ListKind string
 
 const (
+	ListTaskDrafts  ListKind = "task_drafts"
 	ListProjects    ListKind = "projects"
 	ListTasks       ListKind = "tasks"
 	ListRevisions   ListKind = "revisions"
@@ -377,7 +378,7 @@ const (
 
 func (v ListKind) Valid() bool {
 	switch v {
-	case ListProjects, ListTasks, ListRevisions, ListSubmissions, ListRuns, ListMembers, ListMessages, ListDecisions:
+	case ListTaskDrafts, ListProjects, ListTasks, ListRevisions, ListSubmissions, ListRuns, ListMembers, ListMessages, ListDecisions:
 		return true
 	}
 	return false
@@ -393,6 +394,7 @@ type ListQuery struct {
 	Limit         int
 }
 type Page struct {
+	TaskDrafts  []TaskDraft
 	Projects    []Project
 	Tasks       []Task
 	Revisions   []Revision

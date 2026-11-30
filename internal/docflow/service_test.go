@@ -153,6 +153,53 @@ func TestSavePartialDraftAndPublishCAS(t *testing.T) {
 	wantCode(t, err, domain.ErrInvalidTransition)
 }
 
+func TestClosedDraftRejectsMutations(t *testing.T) {
+	for _, status := range []domain.TaskDraftStatus{domain.TaskDraftStatusDiscarded, domain.TaskDraftStatusPublished} {
+		t.Run(string(status), func(t *testing.T) {
+			s, db := fixture(t)
+			ctx := context.Background()
+			draft := domain.TaskDraft{ID: "closed-draft", Version: 1}
+			_, err := s.SaveTaskDraft(ctx, cmd("create"), draft)
+			require(t, err)
+			req := request()
+			req.DraftID, req.DraftVersion = draft.ID, 1
+			if status == domain.TaskDraftStatusPublished {
+				_, err = s.PublishManualTask(ctx, cmd("close"), req)
+			} else {
+				_, err = s.DiscardTaskDraft(ctx, cmd("close"), draft.ID, 1)
+			}
+			require(t, err)
+			before, seq, err := s.GetTaskDraftAtSeq(ctx, draft.ID)
+			require(t, err)
+			count := taskCount(t, db)
+			for _, operation := range []string{"save", "discard", "publish"} {
+				t.Run(operation, func(t *testing.T) {
+					// Use the current version and a fresh key to exercise the status gate.
+					switch operation {
+					case "save":
+						draft.Version = before.Version + 1
+						_, err = s.SaveTaskDraft(ctx, cmd(operation), draft)
+					case "discard":
+						_, err = s.DiscardTaskDraft(ctx, cmd(operation), draft.ID, before.Version)
+					case "publish":
+						req.DraftVersion = before.Version
+						_, err = s.PublishManualTask(ctx, cmd(operation), req)
+					}
+					var appErr *domain.AppError
+					if !errors.As(err, &appErr) || appErr.Code != domain.ErrInvalidTransition || appErr.Message != "draft is not editable" {
+						t.Fatalf("want draft status rejection, got %v", err)
+					}
+					after, afterSeq, err := s.GetTaskDraftAtSeq(ctx, draft.ID)
+					require(t, err)
+					if !reflect.DeepEqual(before, after) || seq != afterSeq || taskCount(t, db) != count {
+						t.Fatal("rejected operation changed the draft, tasks or outbox")
+					}
+				})
+			}
+		})
+	}
+}
+
 type brokenObjects struct{}
 
 func (brokenObjects) PutVerified(context.Context, io.Reader, domain.ObjectExpectation) (domain.ObjectRef, error) {

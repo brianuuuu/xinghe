@@ -4,10 +4,15 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
+	"github.com/brianuuuu/xinghe/internal/docflow"
+	"github.com/brianuuuu/xinghe/internal/runtime"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -26,6 +31,11 @@ func run() error {
 	addr := flag.String("addr", "127.0.0.1:8787", "HTTP listen address (default loopback)")
 	dataDir := flag.String("data", ".xinghe", "Runtime data directory (SQLite, objects, exports, drafts, logs, backups)")
 	flag.Parse()
+	host, _, err := net.SplitHostPort(*addr)
+	if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+		return fmt.Errorf("listen address must be an explicit loopback IP and port")
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	boot, err := store.Bootstrap(ctx, store.BootstrapOptions{DataDir: *dataDir})
@@ -38,7 +48,21 @@ func run() error {
 		}
 	}()
 	log.Printf("xinghe initialized: service_generation=%d SQLiteVersion=%s", boot.ServiceGeneration, boot.Probe.SQLiteVersion)
-	srv := server.New(server.Config{Addr: *addr, DataDir: *dataDir})
+	objects, err := store.NewObjectStore(*dataDir)
+	if err != nil {
+		return err
+	}
+	flow := docflow.NewService(boot.DB, objects)
+	processes := runtime.NewProcessManager()
+	credential := server.RandomCredential()
+	credentialPath := filepath.Join(*dataDir, "bootstrap.credential")
+	if err = writeCredential(credentialPath, credential); err != nil {
+		return err
+	}
+	log.Printf("bootstrap credential file: %s", credentialPath)
+	srv := server.New(server.Config{Hosts: []string{*addr, "127.0.0.1:5173"}, Origins: []string{"http://" + *addr, "http://127.0.0.1:5173"}, Sessions: boot.DB, Flow: flow, Processes: processes, Probe: boot.Probe, BootstrapCredential: credential})
+	credential = ""
+
 	httpServer := &http.Server{Addr: *addr, Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	stopped := make(chan struct{})
 	done := make(chan struct{})
@@ -63,4 +87,25 @@ func run() error {
 		return nil
 	}
 	return err
+}
+
+// Only the dedicated credential file is replaced, never runtime storage.
+func writeCredential(path, credential string) error {
+	if info, e := os.Lstat(path); e == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("credential destination is not a regular file")
+		}
+		if e = os.Remove(path); e != nil {
+			return e
+		}
+	} else if !os.IsNotExist(e) {
+		return e
+	}
+	f, e := createCredentialFile(path)
+	if e != nil {
+		return e
+	}
+	_, e = f.WriteString(credential)
+	e = errors.Join(e, f.Sync(), f.Close())
+	return e
 }

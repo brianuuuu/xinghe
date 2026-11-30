@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/brianuuuu/xinghe/internal/domain"
 )
@@ -42,3 +43,17 @@ type OutboxStore interface {
 
 var _ TxStore = (*DB)(nil)
 var _ OutboxStore = (*DB)(nil)
+
+// SessionStore exposes hashes and fixed metadata queries, never SQL handles.
+type SessionStore interface {
+	CreateAdminSession(context.Context, AdminSession) error
+	VerifyAdminSession(context.Context, string, time.Time) (AdminSession, error)
+	RevokeAdminSession(context.Context, domain.SessionID, time.Time) (time.Time, error)
+	RevokeAdminSessionCommand(context.Context, domain.SessionID, time.Time, domain.CommandContext) (time.Time, error)
+	ReadAtSeq(context.Context) (int64, error)
+	InitCompletedAt(context.Context) (time.Time, error)
+	DataFormatVersion(context.Context) (string, error)
+	ServiceGeneration(context.Context) (int64, error)
+}
+
+var _ SessionStore = (*DB)(nil)
