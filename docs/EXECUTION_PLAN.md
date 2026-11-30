@@ -80,6 +80,8 @@ P0-7 实机验证：Go `go1.27.4 windows/amd64`、`GOTOOLCHAIN=local`、`CGO_ENA
 
 P1-1 已实现（2026-11-30）：`docflow` 提供项目归档/恢复、目录绑定与显式审批解绑、共享资料、角色和任命版本服务；绑定门禁在事务内拒绝活跃/unknown Run，Windows junction/大小写别名复用真实路径解析并拒绝与运行数据目录重叠。`yaml.v3` 生成五类正式文档，任务发布统一重建受保护头部与规格/摘要分区；草稿原稿不再绕过正式序列化。`ComputeRevisionDiff` 对固定版本计算字段、分区与 unified diff。共享资料和任命更新不追改任务的固定引用；旧种子以只读方式兼容，历史原文与哈希不改写。REST 端点接入仍属于 P1-6。
 
+P1-2 已实现（2026-11-30）：`member` 提供固定 harness/model、CLI 配置及额度纯策略；`docflow` 提供成员创建/查询/版本 CAS 更新、独立 assign 与原子 Publish+Assign，复用已有任务草稿服务。分配在单事务内裁决依赖、任命、额度与存活 Run，写新 revision、消息、租约、queued Run 和独立 cause_id 的三路 outbox。`WakeupScheduler` 通过注入的 `RunLauncher` 在 queued→starting CAS 提交后启动，持久化进程身份；明确未启动记 failed，无法确认记 unknown，不释放目录锁。Ack 重投、starting 崩溃换代、取消/失效租约延迟唤醒均有 SQLite 集成测试；目录快照与回收器接入仍属于 P1-3/P1-4，REST 装配仍属于 P1-6。CLI 凭据仅允许 `env:NAME` / `keyring:NAME` 符号引用，不允许管理员凭据引用或参数覆盖固定模型。
+
 ### 3.2 P1 退出门槛与故障注入验收矩阵
 - [ ] **双 CLI 实机双态闭环**：分别用真实 Codex CLI 与 Antigravity CLI (agy) 完成「无目录」和「有目录（含普通目录与既有 Git 仓各 1 次）」的 `发布 → 执行 → 交付 → 验收`，禁止仅用 mock 替代。
 - [ ] **8 类必测故障注入全绿**：① 对象落盘后崩溃；② 事务成功后断连丢回包；③ 导出目录失败重试；④ 已引用对象缺失阻断；⑤ 扫描超预算/扫中文件变化；⑥ 运行中修改 `.gitignore`；⑦ `file_scope` 越界与 symlink 逃逸；⑧ 取消与交付并发竞争。

@@ -20,6 +20,9 @@ func TestMutationPayloads(t *testing.T) {
 			}
 			check(reflect.New(typ).Elem(), false)
 			for i := 1; i < typ.NumField(); i++ {
+				if typ.Field(i).Name == "ExpectedRunState" {
+					continue
+				}
 				v := reflect.New(typ).Elem()
 				name := typ.Field(i).Name
 				// Kind values use the named payload's lower camel-case spelling.

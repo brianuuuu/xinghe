@@ -15,6 +15,8 @@ type TxStore interface {
 	Transact(context.Context, domain.CommandContext, func(TxRepository) error) (domain.CommitResult, error)
 }
 type ReadRepository interface {
+	ServiceGeneration() (int64, error)
+	TaskOpenRunState(domain.TaskID) (domain.RunState, error)
 	ProjectBinding(domain.ProjectID) (*domain.ProjectBinding, error)
 	ProjectHasOpenRuns(domain.ProjectID) (bool, error)
 	Task(domain.TaskID) (domain.Task, error)
@@ -39,6 +41,7 @@ type ObjectStore interface {
 	OpenVerified(context.Context, domain.ObjectRef) (io.ReadCloser, error)
 }
 type OutboxStore interface {
+	Cursor(context.Context, domain.Consumer) (int64, error)
 	ReadAfter(context.Context, domain.Consumer, int64, int) ([]domain.OutboxEvent, error)
 	Ack(context.Context, domain.Consumer, int64, int64) error
 }

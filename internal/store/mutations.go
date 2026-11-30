@@ -226,6 +226,16 @@ func (r *repository) ApplyRuntime(m domain.RuntimeMutation) (err error) {
 	}
 	switch m.Kind {
 	case domain.RuntimeMutateRun:
+		old, e := r.Run(m.Run.ID)
+		if e != nil && optionalRecord(e) != nil {
+			return e
+		}
+		if m.ExpectedRunState != "" && (e != nil || old.State != m.ExpectedRunState) {
+			return problem(domain.ErrVersionConflict, "run state changed")
+		}
+		if m.Run.State == domain.RunStarting && (e != nil || old.State != domain.RunQueued || m.ExpectedRunState != domain.RunQueued) {
+			return problem(domain.ErrInvalidTransition, "starting requires queued CAS")
+		}
 		return r.save(runRecord(m.Run), true)
 	case domain.RuntimeMutateLease:
 		return r.save(leaseRecord(m.Lease), true)

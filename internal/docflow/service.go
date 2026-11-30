@@ -42,7 +42,9 @@ type Attachment struct {
 	Expectation domain.ObjectExpectation
 }
 type PublishManualTaskRequest struct {
-	Document domain.TaskDocument
+	Assign     bool
+	Assignment AssignTaskRequest
+	Document   domain.TaskDocument
 	// RawMarkdown is a draft preview; formal publication renders Document.
 	RawMarkdown  string
 	DraftID      domain.TaskDraftID
@@ -303,6 +305,11 @@ func (s *Service) PublishManualTask(ctx context.Context, cmd domain.CommandConte
 			if err = r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateTaskDraft, TaskDraft: draft}); err != nil {
 				return err
 			}
+		}
+		if req.Assign {
+			assignment := req.Assignment
+			assignment.TaskID = d.Task.ID
+			return assignTask(r, cmd, assignment, rev.ChangeID, false)
 		}
 		for _, topic := range []domain.OutboxTopic{domain.OutboxTopicExportRevision, domain.OutboxTopicSSEBroadcast} {
 			if err = r.AppendOutbox(domain.OutboxEvent{CauseID: cid + "/" + string(topic) + "/" + tid, Topic: topic, EventType: "task.updated", AggregateType: "task", AggregateID: tid, Payload: domain.OutboxPayload{ChangeID: rev.ChangeID, RevisionID: rev.ID, Revision: 1}, CreatedAt: now}); err != nil {

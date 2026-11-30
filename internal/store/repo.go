@@ -335,3 +335,23 @@ func (r *repository) CheckFence(f domain.Fence) (err error) {
 	}
 	return nil
 }
+
+func (r *readRepository) ServiceGeneration() (n int64, err error) {
+	if !r.active {
+		return 0, problem(domain.ErrInvalidRequest, "repository expired")
+	}
+	err = r.q.QueryRowContext(r.ctx, "SELECT value FROM system_meta WHERE key='service_generation'").Scan(&n)
+	return n, readError(err)
+}
+
+// Unknown takes priority; this query cannot miss open runs through pagination.
+func (r *readRepository) TaskOpenRunState(id domain.TaskID) (state domain.RunState, err error) {
+	if !r.active {
+		return "", problem(domain.ErrInvalidRequest, "repository expired")
+	}
+	err = r.q.QueryRowContext(r.ctx, "SELECT state FROM runs WHERE task_id=? AND state NOT IN ('exited','failed') ORDER BY CASE WHEN state='unknown' THEN 0 ELSE 1 END LIMIT 1", id).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return state, readError(err)
+}

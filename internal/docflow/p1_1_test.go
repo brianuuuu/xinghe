@@ -262,7 +262,16 @@ func TestActiveAndUnknownRunGates(t *testing.T) {
 				if e := r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateMember, Member: &domain.Member{ID: "M", Name: "member", Harness: domain.HarnessCodex, Model: "model", Enabled: true, Version: 1}}); e != nil {
 					return e
 				}
-				return r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &domain.Run{ID: "RUN", TaskID: domain.TaskID(v.DocID), MemberID: "M", Purpose: domain.RunPurposeExecute, State: state, AuthorizationChangeID: result.ChangeID, AuthorizationKey: "run", TaskRevisionID: v.ID, SpecRevision: 1, AppointmentRevisionID: "REV-SEED-ROLE-implementer-1", ServiceGeneration: 1, CreatedAt: time.Now().UTC()}})
+				run := domain.Run{ID: "RUN", TaskID: domain.TaskID(v.DocID), MemberID: "M", Purpose: domain.RunPurposeExecute, State: state, AuthorizationChangeID: result.ChangeID, AuthorizationKey: "run", TaskRevisionID: v.ID, SpecRevision: 1, AppointmentRevisionID: "REV-SEED-ROLE-implementer-1", ServiceGeneration: 1, CreatedAt: time.Now().UTC()}
+				if state == domain.RunStarting {
+					run.State = domain.RunQueued
+					if e := r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &run}); e != nil {
+						return e
+					}
+					run.State = state
+					return r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &run, ExpectedRunState: domain.RunQueued})
+				}
+				return r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &run})
 			})
 			require(t, err)
 			_, err = s.ArchiveProject(ctx, cmd("archive"), project.ID, 1, "归档")
