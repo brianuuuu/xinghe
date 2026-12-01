@@ -12,7 +12,7 @@ import (
 
 // The accepted response and queued audit commit together. A replay never starts
 // a second worker, including after process restart or a lost HTTP response.
-func (m *BackupManager) reserveBackupCommand(ctx context.Context, cmd domain.CommandContext, jobID, action string, response any, pending bool) (json.RawMessage, bool, error) {
+func (db *DB) reserveJobCommand(ctx context.Context, cmd domain.CommandContext, jobID, action string, response any, pending bool) (json.RawMessage, bool, error) {
 	if cmd.PrincipalID == "" || cmd.IdempotencyKey == "" {
 		return nil, false, problem(domain.ErrPreconditionRequired, "idempotency key is required")
 	}
@@ -24,7 +24,7 @@ func (m *BackupManager) reserveBackupCommand(ctx context.Context, cmd domain.Com
 		return nil, false, err
 	}
 	replay := false
-	err = immediate(ctx, m.db, func(c *sql.Conn) error {
+	err = immediate(ctx, db, func(c *sql.Conn) error {
 		var hash, status string
 		var prior sql.NullString
 		e := c.QueryRowContext(ctx, "SELECT request_sha256,status,response_json FROM idempotency_records WHERE principal_id=? AND idempotency_key=?", cmd.PrincipalID, cmd.IdempotencyKey).Scan(&hash, &status, &prior)
@@ -75,7 +75,7 @@ func (m *BackupManager) RequestBackup(ctx context.Context, cmd domain.CommandCon
 	if m.closed {
 		return job, problem(domain.ErrNotReady, "backup manager is closing")
 	}
-	body, replay, err := m.reserveBackupCommand(ctx, cmd, job.JobID, "backup_queued", job, false)
+	body, replay, err := m.db.reserveJobCommand(ctx, cmd, job.JobID, "backup_queued", job, false)
 	if err != nil {
 		return job, err
 	}
@@ -103,7 +103,7 @@ func (m *BackupManager) RestoreBackupCommand(ctx context.Context, cmd domain.Com
 		m.mu.Unlock()
 		return result, problem(domain.ErrNotReady, "backup manager is closing")
 	}
-	body, replay, err := m.reserveBackupCommand(ctx, cmd, result.JobID, "restore_queued", restoreCommandResponse{Result: result}, true)
+	body, replay, err := m.db.reserveJobCommand(ctx, cmd, result.JobID, "restore_queued", restoreCommandResponse{Result: result}, true)
 	if err == nil && !replay {
 		m.jobs.Add(1)
 	}

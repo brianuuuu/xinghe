@@ -74,11 +74,26 @@ func (s *Service) SaveTaskDraft(ctx context.Context, cmd domain.CommandContext, 
 		d.ProjectID = "P-inbox"
 	}
 	d.Status = domain.TaskDraftStatusEditing
-	d.TaskID = ""
 	d.CreatedBy = cmd.PrincipalID
 	d.UpdatedAt = time.Now().UTC()
 	cmd.ExpectedVersions = append(append([]domain.VersionExpectation(nil), cmd.ExpectedVersions...), domain.VersionExpectation{Target: domain.VersionTaskDraft, DocID: string(d.ID), Version: d.Version - 1})
 	return s.transactions.Transact(ctx, cmd, func(r store.TxRepository) error {
+		if d.TaskID != "" {
+			t, e := r.Task(d.TaskID)
+			if e != nil {
+				return e
+			}
+			if t.ProjectID != d.ProjectID || d.BaseRevisionID == "" {
+				return invalid("editing draft requires project and base revision")
+			}
+			v, e := r.Revision(d.BaseRevisionID)
+			if e != nil {
+				return e
+			}
+			if v.DocID != string(t.ID) {
+				return invalid("draft base belongs to another task")
+			}
+		}
 		if cmd.Permissions.SessionID != "" {
 			if _, e := r.Authority(domain.AuthorityQuery{PrincipalID: cmd.PrincipalID, SessionID: cmd.Permissions.SessionID}); e != nil {
 				return e
@@ -94,6 +109,9 @@ func (s *Service) SaveTaskDraft(ctx context.Context, cmd domain.CommandContext, 
 				return &domain.AppError{Code: domain.ErrInvalidTransition, Message: "draft is not editable"}
 			}
 			d.CreatedBy = a.TaskDraft.CreatedBy
+			if d.TaskID != a.TaskDraft.TaskID || d.BaseRevisionID != a.TaskDraft.BaseRevisionID {
+				return invalid("draft identity is immutable")
+			}
 		}
 		id, err := newID("CH-")
 		if err != nil {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +50,9 @@ func cleanEnvironment() []string {
 // StartNative accepts an already resolved entry and argv, never a shell command.
 // Readers should be finite or caller-cancellable; an arbitrary blocking Reader cannot be interrupted by Go.
 func (pm *ProcessManager) StartNative(ctx context.Context, ep Entrypoint, args []string, dir string, generation int64, input io.Reader) (domain.ProcessHandle, error) {
+	return pm.startLogged(ctx, ep, args, dir, generation, input, "")
+}
+func (pm *ProcessManager) startLogged(ctx context.Context, ep Entrypoint, args []string, dir string, generation int64, input io.Reader, logDir string) (domain.ProcessHandle, error) {
 	if err := ctx.Err(); err != nil {
 		return domain.ProcessHandle{}, err
 	}
@@ -79,8 +83,8 @@ func (pm *ProcessManager) StartNative(ctx context.Context, ep Entrypoint, args [
 		wg.Add(2)
 		var stdoutBytes, stderrBytes []byte
 		var outErr, errErr error
-		go func() { defer wg.Done(); stdoutBytes, outErr = drain(out) }()
-		go func() { defer wg.Done(); stderrBytes, errErr = drain(stderr) }()
+		go func() { defer wg.Done(); stdoutBytes, outErr = drainLogged(out, logDir, "stdout") }()
+		go func() { defer wg.Done(); stderrBytes, errErr = drainLogged(stderr, logDir, "stderr") }()
 		ticker := time.NewTicker(10 * time.Millisecond)
 		defer ticker.Stop()
 		var code int
@@ -138,12 +142,24 @@ func (pm *ProcessManager) StartNative(ctx context.Context, ep Entrypoint, args [
 	}()
 	return h, nil
 }
-func drain(r *os.File) ([]byte, error) {
+func drainLogged(r *os.File, dir, stream string) ([]byte, error) {
 	defer r.Close()
+	var source io.Reader = r
+	if dir != "" {
+		f, e := os.OpenFile(filepath.Join(dir, stream+".log"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if e != nil {
+			_, _ = io.Copy(io.Discard, r)
+			return nil, e
+		}
+		defer f.Close()
+		sink := &redactedWriter{out: f}
+		defer sink.flush()
+		source = io.TeeReader(r, sink)
+	}
 	var b bytes.Buffer
-	_, err := io.Copy(&b, io.LimitReader(r, streamLimit+1))
+	_, err := io.Copy(&b, io.LimitReader(source, streamLimit+1))
 	if b.Len() > streamLimit {
-		_, _ = io.Copy(io.Discard, r)
+		_, _ = io.Copy(io.Discard, source)
 		return b.Bytes()[:streamLimit], &domain.AppError{Code: domain.ErrPayloadTooLarge, Message: "CLI stream exceeded 8 MiB"}
 	}
 	return b.Bytes(), err

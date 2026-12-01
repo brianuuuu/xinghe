@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"unicode/utf8"
 
 	"github.com/brianuuuu/xinghe/internal/domain"
@@ -67,6 +68,7 @@ func (r *repository) AppendChange(v domain.Change) (err error) {
 	// the command for idempotent replay.
 	if r.result.ChangeID == "" {
 		r.result.ChangeID = v.ID
+		r.result.EntityID = v.EntityID
 	}
 	return nil
 }
@@ -227,6 +229,9 @@ func (r *repository) ApplyRuntime(m domain.RuntimeMutation) (err error) {
 	}
 	switch m.Kind {
 	case domain.RuntimeMutateRun:
+		if m.Run != nil && m.Run.State == domain.RunQueued {
+			r.result.RunID = m.Run.ID
+		}
 		old, e := r.Run(m.Run.ID)
 		if e != nil && optionalRecord(e) != nil {
 			return e
@@ -234,8 +239,18 @@ func (r *repository) ApplyRuntime(m domain.RuntimeMutation) (err error) {
 		if m.ExpectedRunState != "" && (e != nil || old.State != m.ExpectedRunState) {
 			return problem(domain.ErrVersionConflict, "run state changed")
 		}
-		if m.Run.State == domain.RunStarting && (e != nil || old.State != domain.RunQueued || m.ExpectedRunState != domain.RunQueued) {
-			return problem(domain.ErrInvalidTransition, "starting requires queued CAS")
+		if m.Run.State == domain.RunStarting {
+			initial := e == nil && old.State == domain.RunQueued && m.ExpectedRunState == domain.RunQueued
+			baseline := false
+			if e == nil && old.State == domain.RunStarting && m.ExpectedRunState == domain.RunStarting && old.ProcessIdentity == nil && m.Run.ProcessIdentity == nil {
+				prior := old
+				prior.FilterPolicy = m.Run.FilterPolicy
+				prior.BaseSnapshotHash = m.Run.BaseSnapshotHash
+				baseline = reflect.DeepEqual(prior, *m.Run)
+			}
+			if !initial && !baseline {
+				return problem(domain.ErrInvalidTransition, "starting requires queued CAS or baseline-only update")
+			}
 		}
 		if e = r.save(runRecord(m.Run), true); e != nil {
 			return e
@@ -261,6 +276,10 @@ func (r *repository) ApplyRuntime(m domain.RuntimeMutation) (err error) {
 	case domain.RuntimeMutateWorkdirLock:
 		return r.mutateWorkdirLock(m)
 	case domain.RuntimeMutateRuntimeAudit:
+		if m.RuntimeAudit.Action == "member_probe" {
+			r.result.ProbeID = string(m.RuntimeAudit.ID)
+			r.result.Probe = m.RuntimeAudit.Details.Probe
+		}
 		return r.save(runtimeAuditRecord(m.RuntimeAudit), false)
 	case domain.RuntimeMutateRunEvent:
 		v := m.RunEvent

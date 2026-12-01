@@ -193,6 +193,7 @@ type RuntimeAudit struct {
 	CreatedAt   time.Time
 }
 type RuntimeAuditDetails struct {
+	Probe         *CLICapabilities
 	Code          ErrorCode
 	Message       string
 	Evidence      []FixedRef

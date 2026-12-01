@@ -95,6 +95,10 @@ type CommandContext struct {
 	ExpectedVersions []VersionExpectation
 }
 type CommitResult struct {
+	ProbeID      string
+	Probe        *CLICapabilities
+	EntityID     string
+	RunID        RunID
 	ChangeID     ChangeID
 	RevisionIDs  []RevisionID
 	SubmissionID SubmissionID
@@ -178,6 +182,7 @@ type CLICapabilities struct {
 	SupportsStdin    bool
 }
 type RunSpec struct {
+	LogDir       string
 	RunID        RunID
 	Purpose      RunPurpose
 	Fence        Fence
@@ -403,6 +408,15 @@ func (v ListKind) Valid() bool {
 }
 
 type ListQuery struct {
+	DraftStatus   TaskDraftStatus
+	Search        string
+	Enabled       *bool
+	Revoked       *bool
+	RoleID        RoleID
+	RunState      RunState
+	View          string
+	MessageKind   string
+	ParentTaskID  TaskID
 	EntityID      string
 	Archived      *bool
 	DocType       DocType

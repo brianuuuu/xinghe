@@ -5,8 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/brianuuuu/xinghe/internal/docflow"
-	"github.com/brianuuuu/xinghe/internal/runtime"
 	"log"
 	"net"
 	"net/http"
@@ -57,15 +55,23 @@ func run() error {
 		return err
 	}
 	defer backups.Close()
-	flow := docflow.NewService(boot.DB, objects)
-	processes := runtime.NewProcessManager()
+	components, err := assemble(boot, objects, *dataDir)
+	if err != nil {
+		return err
+	}
+	background, cancelBackground := context.WithCancel(context.Background())
+	defer func() { cancelBackground(); components.close() }()
+	components.start(background)
 	credential := server.RandomCredential()
 	credentialPath := filepath.Join(*dataDir, "bootstrap.credential")
 	if err = writeCredential(credentialPath, credential); err != nil {
 		return err
 	}
 	log.Printf("bootstrap credential file: %s", credentialPath)
-	srv := server.New(server.Config{Hosts: []string{*addr, "127.0.0.1:5173"}, Origins: []string{"http://" + *addr, "http://127.0.0.1:5173"}, Sessions: boot.DB, Backups: backups, Flow: flow, Processes: processes, Probe: boot.Probe, BootstrapCredential: credential})
+	cfg := server.Config{Hosts: []string{*addr, "127.0.0.1:5173"}, Origins: []string{"http://" + *addr, "http://127.0.0.1:5173"}, Sessions: boot.DB, Backups: backups, Flow: components.flow, Processes: components.processes, Executor: components.executor, Transactions: boot.DB, Outbox: boot.DB, Objects: objects, Exports: components.exports, DataDir: *dataDir, Probe: boot.Probe, BootstrapCredential: credential}
+	components.server = server.New(cfg)
+	srv := components.server
+	components.startSSE(background)
 	credential = ""
 
 	httpServer := &http.Server{Addr: *addr, Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}

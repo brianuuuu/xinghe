@@ -50,7 +50,7 @@ func (a *adapter) start(ctx context.Context, s domain.RunSpec, input io.Reader, 
 	if dir == "" {
 		dir = s.DraftDir
 	}
-	return a.pm.StartNative(ctx, ep, append(append([]string{}, s.CLI.Args...), args...), dir, s.Fence.ServiceGeneration, input)
+	return a.pm.startLogged(ctx, ep, append(append([]string{}, s.CLI.Args...), args...), dir, s.Fence.ServiceGeneration, input, s.LogDir)
 }
 func (a *adapter) Probe(ctx context.Context, c domain.CLIConfig) (domain.CLICapabilities, error) {
 	ep, e := a.config(c)

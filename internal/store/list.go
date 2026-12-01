@@ -70,6 +70,93 @@ func (r *readRepository) List(q domain.ListQuery) (p domain.Page, err error) {
 	}
 	where := "id > ?"
 	args := []any{q.Cursor}
+	if q.Search != "" {
+		column := "name"
+		switch q.Kind {
+		case domain.ListTasks:
+			column = "title"
+		case domain.ListTaskDrafts:
+			column = "coalesce(json_extract(draft_json,'$.Task.Title'),'')"
+		case domain.ListMessages:
+			column = "body"
+		case domain.ListProjects, domain.ListMembers:
+		default:
+			return p, problem(domain.ErrInvalidRequest, "search unsupported")
+		}
+		where += " AND instr(lower(" + column + "),lower(?))>0"
+		args = append(args, q.Search)
+	}
+	if q.DraftStatus != "" {
+		if q.Kind != domain.ListTaskDrafts || !q.DraftStatus.Valid() {
+			return p, problem(domain.ErrInvalidRequest, "invalid draft status")
+		}
+		where += " AND status=?"
+		args = append(args, q.DraftStatus)
+	}
+	if q.Enabled != nil {
+		if q.Kind != domain.ListMembers {
+			return p, problem(domain.ErrInvalidRequest, "enabled filter unsupported")
+		}
+		where += " AND enabled=?"
+		args = append(args, *q.Enabled)
+	}
+	if q.Revoked != nil {
+		if q.Kind != domain.ListAppointments {
+			return p, problem(domain.ErrInvalidRequest, "revoked filter unsupported")
+		}
+		if *q.Revoked {
+			where += " AND revoked_at IS NOT NULL"
+		} else {
+			where += " AND revoked_at IS NULL"
+		}
+	}
+	if q.RoleID != "" {
+		if q.Kind != domain.ListAppointments {
+			return p, problem(domain.ErrInvalidRequest, "role filter unsupported")
+		}
+		where += " AND role_id=?"
+		args = append(args, q.RoleID)
+	}
+	if q.RunState != "" {
+		if q.Kind != domain.ListRuns || !q.RunState.Valid() {
+			return p, problem(domain.ErrInvalidRequest, "run state invalid")
+		}
+		where += " AND state=?"
+		args = append(args, q.RunState)
+	}
+	if q.ParentTaskID != "" {
+		if q.Kind != domain.ListTasks {
+			return p, problem(domain.ErrInvalidRequest, "parent filter unsupported")
+		}
+		where += " AND parent_task_id=?"
+		args = append(args, q.ParentTaskID)
+	}
+	if q.MessageKind != "" {
+		if q.Kind != domain.ListMessages {
+			return p, problem(domain.ErrInvalidRequest, "message filter unsupported")
+		}
+		where += " AND kind=?"
+		args = append(args, q.MessageKind)
+	}
+	if q.View != "" && q.View != "all" {
+		if q.Kind != domain.ListTasks {
+			return p, problem(domain.ErrInvalidRequest, "view unsupported")
+		}
+		switch q.View {
+		case "done":
+			where += " AND business_state='accepted'"
+		case "cancelled":
+			where += " AND business_state='cancelled'"
+		case "active":
+			where += " AND EXISTS(SELECT 1 FROM runs WHERE runs.task_id=tasks.id AND runs.state NOT IN ('exited','failed'))"
+		case "pending":
+			where += " AND business_state NOT IN ('accepted','cancelled') AND NOT EXISTS(SELECT 1 FROM runs WHERE runs.task_id=tasks.id AND runs.state NOT IN ('exited','failed'))"
+		case "draft":
+			where += " AND EXISTS(SELECT 1 FROM task_drafts WHERE task_drafts.task_id=tasks.id AND task_drafts.status='editing')"
+		default:
+			return p, problem(domain.ErrInvalidRequest, "invalid view")
+		}
+	}
 	if q.EntityID != "" {
 		where += " AND id=?"
 		args = append(args, q.EntityID)
@@ -80,6 +167,8 @@ func (r *readRepository) List(q domain.ListQuery) (p domain.Page, err error) {
 			where += " AND id=?"
 		case domain.ListTasks, domain.ListTaskDrafts, domain.ListProjectDocs:
 			where += " AND project_id=?"
+		case domain.ListRuns:
+			where += " AND task_id IN (SELECT id FROM tasks WHERE project_id=?)"
 		default:
 			return p, problem(domain.ErrInvalidRequest, "project filter unsupported")
 		}
@@ -91,7 +180,7 @@ func (r *readRepository) List(q domain.ListQuery) (p domain.Page, err error) {
 			where += " AND id=?"
 		case domain.ListRevisions:
 			where += " AND doc_type IN ('task','review_task') AND doc_id=?"
-		case domain.ListSubmissions, domain.ListRuns, domain.ListMessages, domain.ListDecisions:
+		case domain.ListTaskDrafts, domain.ListSubmissions, domain.ListRuns, domain.ListMessages, domain.ListDecisions:
 			where += " AND task_id=?"
 		default:
 			return p, problem(domain.ErrInvalidRequest, "task filter unsupported")
@@ -106,6 +195,9 @@ func (r *readRepository) List(q domain.ListQuery) (p domain.Page, err error) {
 			where += " AND id=?"
 		case domain.ListRuns, domain.ListSubmissions, domain.ListDecisions, domain.ListAppointments:
 			where += " AND member_id=?"
+		case domain.ListMessages:
+			where += " AND ((sender_type='member' AND sender_id=?) OR (target_type='member' AND target_id=?))"
+			args = append(args, q.MemberID)
 		default:
 			return p, problem(domain.ErrInvalidRequest, "member filter unsupported")
 		}

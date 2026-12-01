@@ -56,6 +56,17 @@ func (s *Server) respond(w http.ResponseWriter, r *http.Request, status int, dat
 			}
 		}
 	}
+	if r.Method == "GET" && err == nil {
+		if snapshot, ok := r.Context().Value(snapshotKey{}).(readSnapshot); ok {
+			m.ReadAtSeq = &snapshot.seq
+			m.ServiceGeneration = snapshot.generation
+		}
+		if page, ok := data.(map[string]any); ok {
+			if gen, ok := page["service_generation"].(int64); ok {
+				m.ServiceGeneration = gen
+			}
+		}
+	}
 	out := envelope{OK: err == nil, Data: data, Meta: m}
 	if err != nil {
 		code := domain.ErrStorageUnavailable

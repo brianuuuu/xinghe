@@ -9,6 +9,9 @@ import (
 	"github.com/brianuuuu/xinghe/internal/store"
 )
 
+// MemberPatch keeps the HTTP boundary dependent on the command service only.
+type MemberPatch = member.MemberPatch
+
 func (s *Service) CreateMember(ctx context.Context, cmd domain.CommandContext, m domain.Member) (domain.CommitResult, error) {
 	return s.transactions.Transact(ctx, cmd, func(r store.TxRepository) error {
 		if e := authorize(r, cmd); e != nil {

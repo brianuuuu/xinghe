@@ -5,9 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/brianuuuu/xinghe/internal/server"
+	"io"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/brianuuuu/xinghe/internal/docflow"
 	"github.com/brianuuuu/xinghe/internal/runtime"
@@ -134,4 +139,132 @@ func TestWorkdirCandidateWiring(t *testing.T) {
 		}
 		return nil
 	}))
+}
+
+func TestExecutorCLIProcess(t *testing.T) {
+	if os.Getenv("XINGHE_TEST_WIRING_CLI") != "1" {
+		return
+	}
+	input, e := io.ReadAll(os.Stdin)
+	if e != nil {
+		os.Exit(2)
+	}
+	text := string(input)
+	start := strings.Index(text, "Read ")
+	end := strings.Index(text, " and the immutable task")
+	if start < 0 || end < 0 {
+		os.Exit(3)
+	}
+	protocolPath := text[start+5 : end]
+	raw, e := os.ReadFile(protocolPath)
+	if e != nil {
+		os.Exit(4)
+	}
+	var result map[string]any
+	if json.Unmarshal(raw, &result) != nil {
+		os.Exit(5)
+	}
+	delete(result, "output")
+	delete(result, "events")
+	delete(result, "report")
+	root := filepath.Dir(filepath.Dir(protocolPath))
+	report := []byte("hello\n")
+	result["outcome"] = "completed"
+	result["report"] = map[string]any{"path": "report.md", "sha256": fmt.Sprintf("%x", sha256.Sum256(report)), "size": len(report), "media_type": "text/markdown"}
+	result["artifacts"] = []any{}
+	result["summary"] = "complete"
+	result["checks"] = []any{}
+	result["block_reason"] = nil
+	result["block_evidence_refs"] = []any{}
+	if result["binding_version"].(float64) > 0 {
+		if os.WriteFile("code.txt", []byte("after\n"), 0600) != nil {
+			os.Exit(6)
+		}
+	}
+	raw, _ = json.Marshal(result)
+	if os.WriteFile(filepath.Join(root, "out", "report.md"), report, 0600) != nil || os.WriteFile(filepath.Join(root, "out", "result.json"), raw, 0600) != nil {
+		os.Exit(7)
+	}
+	fmt.Println("Bearer must-be-redacted")
+	os.Exit(0)
+}
+func TestP16CompositionRoot(t *testing.T) {
+	for _, workdir := range []bool{false, true} {
+		t.Run(fmt.Sprint(workdir), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			dir, e := os.MkdirTemp("", "xinghe-p16-wiring-")
+			wiringMust(t, e)
+			t.Log("retained database:", dir)
+			boot, e := store.Bootstrap(ctx, store.BootstrapOptions{DataDir: dir})
+			wiringMust(t, e)
+			defer boot.Close()
+			objects, e := store.NewObjectStore(dir)
+			wiringMust(t, e)
+			app, e := assemble(boot, objects, dir)
+			wiringMust(t, e)
+			defer func() { cancel(); app.close() }()
+			app.server = server.New(server.Config{Hosts: []string{"127.0.0.1:8787"}, Sessions: boot.DB, Transactions: boot.DB, Outbox: boot.DB, Objects: objects, Flow: app.flow, Executor: app.executor, Exports: app.exports, DataDir: dir, BootstrapCredential: "test-bootstrap"})
+			if workdir {
+				root := t.TempDir()
+				wiringMust(t, os.WriteFile(filepath.Join(root, "code.txt"), []byte("before\n"), 0600))
+				wiringCommand(t, app.flow.PutProjectBinding, "binding", map[string]any{"ProjectID": "P-inbox", "LocalWorkdir": root})
+			}
+			t.Setenv("XINGHE_TEST_WIRING_CLI", "1")
+			exe, e := os.Executable()
+			wiringMust(t, e)
+			wiringCommand(t, app.flow.CreateMember, "member", map[string]any{"Name": "worker", "Harness": "codex", "Model": "fixed", "Enabled": true, "CLIConfig": map[string]any{"Executable": exe, "Args": []string{"-test.run=TestExecutorCLIProcess", "--"}}})
+			members := wiringCall(t, app.flow.ListMembers, map[string]any{"Limit": 100})
+			roles := wiringCall(t, app.flow.List, map[string]any{"Kind": "roles", "Limit": 100})
+			appointment := wiringCommand(t, app.flow.CreateAppointment, "appointment", map[string]any{"MemberID": members.Members[0].ID, "RoleRevisionID": roles.Roles[0].CurrentRevisionID})
+			scope := []string{}
+			if workdir {
+				scope = []string{"code.txt"}
+			}
+			committed := wiringCommand(t, app.flow.PublishManualTask, "task", map[string]any{"Assign": true, "Assignment": map[string]any{"MemberID": members.Members[0].ID, "AppointmentRevisionID": appointment.RevisionIDs[0]}, "Document": map[string]any{"Task": map[string]any{"ProjectID": "P-inbox", "Title": "executor", "FileScope": scope}, "Goal": "run", "AcceptanceCriteria": []string{"done"}}})
+			app.start(ctx)
+			app.startSSE(ctx)
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				runs := wiringCall(t, app.flow.List, map[string]any{"Kind": "runs", "Limit": 100})
+				run := runs.Runs[0]
+				if run.State == "exited" {
+					break
+				}
+				if run.State == "unknown" || run.State == "failed" || time.Now().After(deadline) {
+					t.Fatalf("executor did not deliver: %+v", run)
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			submissions := wiringCall(t, app.flow.List, map[string]any{"Kind": "submissions", "Limit": 100})
+			if len(submissions.Submissions) != 1 || submissions.Submissions[0].RunID != committed.RunID {
+				t.Fatal(submissions)
+			}
+			_, e = app.exporter.SyncOnce(ctx, 100)
+			wiringMust(t, e)
+			verified, e := app.exporter.VerifyExports(ctx)
+			wiringMust(t, e)
+			_ = verified
+			raw, e := runtime.ReadRunLog(ctx, dir, committed.RunID, "stdout")
+			wiringMust(t, e)
+			if strings.Contains(string(raw), "must-be-redacted") {
+				t.Fatal("raw secret on disk")
+			}
+			req := httptest.NewRequest("POST", "http://127.0.0.1:8787/api/v1/auth/session", strings.NewReader(`{"bootstrap_credential":"test-bootstrap"}`))
+			w := httptest.NewRecorder()
+			app.server.Handler().ServeHTTP(w, req)
+			if w.Code != 201 {
+				t.Fatal(w.Body.String())
+			}
+			var response struct{ Data struct{ Token string } }
+			wiringMust(t, json.Unmarshal(w.Body.Bytes(), &response))
+			req = httptest.NewRequest("GET", "http://127.0.0.1:8787/api/v1/state", nil)
+			req.Header.Set("Authorization", "Bearer "+response.Data.Token)
+			w = httptest.NewRecorder()
+			app.server.Handler().ServeHTTP(w, req)
+			if w.Code != 200 || !strings.Contains(w.Body.String(), "submitted") {
+				t.Fatal(w.Body.String())
+			}
+		})
+	}
 }

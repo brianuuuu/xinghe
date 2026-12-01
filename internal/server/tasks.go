@@ -1,0 +1,198 @@
+package server
+
+import (
+	"context"
+	"github.com/brianuuuu/xinghe/internal/docflow"
+	"github.com/brianuuuu/xinghe/internal/domain"
+	"github.com/brianuuuu/xinghe/internal/store"
+	"net/http"
+)
+
+type fixedRefFields struct {
+	RevisionID   domain.RevisionID   `json:"revision_id,omitempty"`
+	SubmissionID domain.SubmissionID `json:"submission_id,omitempty"`
+	ObjectHash   string              `json:"object_hash,omitempty"`
+}
+type assignmentFields struct {
+	MemberID              domain.MemberID   `json:"member_id"`
+	AppointmentRevisionID domain.RevisionID `json:"appointment_revision_id"`
+	UnknownQuotaAck       bool              `json:"unknown_quota_ack"`
+}
+
+func (b assignmentFields) domain() docflow.AssignTaskRequest {
+	return docflow.AssignTaskRequest{MemberID: b.MemberID, AppointmentRevisionID: b.AppointmentRevisionID, UnknownQuotaAck: b.UnknownQuotaAck}
+}
+func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.AdminSession, p []string) bool {
+	if p[0] == "artifacts" {
+		s.artifacts(w, r, a, p)
+		return true
+	}
+	if p[0] == "runs" && len(p) > 1 {
+		s.runs(w, r, a, p)
+		return true
+	}
+	if p[0] == "exports" {
+		s.exports(w, r, a, p)
+		return true
+	}
+	if p[0] == "state" && len(p) == 1 && r.Method == "GET" {
+		s.state(w, r)
+		return true
+	}
+	if p[0] == "members" && len(p) == 3 && p[2] == "probe" {
+		s.probeMember(w, r, a, p[1])
+		return true
+	}
+	if p[0] == "diff" && len(p) == 1 && r.Method == "GET" {
+		v := r.URL.Query()
+		from, to := v.Get("from_revision_id"), v.Get("to_revision_id")
+		if from != "" && to != "" && v.Get("from_submission_id") == "" && v.Get("to_submission_id") == "" {
+			a, e := s.cfg.Flow.ReadRevision(r.Context(), domain.RevisionID(from))
+			if e != nil {
+				s.respond(w, r, 0, nil, e)
+				return true
+			}
+			b, e := s.cfg.Flow.ReadRevision(r.Context(), domain.RevisionID(to))
+			s.respond(w, r, 200, wire(docflow.ComputeRevisionDiff(a, b)), e)
+			return true
+		}
+		var data any
+		e := s.view(r, func(repo store.ReadRepository) error {
+			if from != "" || to != "" || v.Get("from_submission_id") == "" || v.Get("to_submission_id") == "" {
+				return failure(domain.ErrInvalidRequest)
+			}
+			a, e := repo.Submission(domain.SubmissionID(v.Get("from_submission_id")))
+			if e != nil {
+				return e
+			}
+			b, e := repo.Submission(domain.SubmissionID(v.Get("to_submission_id")))
+			if e != nil {
+				return e
+			}
+			if a.TaskID != b.TaskID {
+				return failure(domain.ErrInvalidRequest)
+			}
+			data = map[string]any{"from_submission_id": a.ID, "to_submission_id": b.ID, "from_snapshot_hash": a.ResultSnapshotHash, "to_snapshot_hash": b.ResultSnapshotHash, "patch_object_hash": b.PatchObjectHash}
+			return nil
+		})
+		s.respond(w, r, 200, data, e)
+		return true
+	}
+	if p[0] == "submissions" && len(p) == 2 && r.Method == "GET" {
+		var v domain.Submission
+		e := s.view(r, func(repo store.ReadRepository) error {
+			var e error
+			v, e = repo.Submission(domain.SubmissionID(p[1]))
+			return e
+		})
+		s.respond(w, r, 200, wire(v), e)
+		return true
+	}
+	if p[0] != "tasks" || len(p) < 2 {
+		return false
+	}
+	id := domain.TaskID(p[1])
+	if len(p) == 2 && r.Method == "GET" {
+		s.taskDetail(w, r, id)
+		return true
+	}
+	if len(p) == 3 && r.Method == "GET" {
+		kinds := map[string]domain.ListKind{"revisions": domain.ListRevisions, "submissions": domain.ListSubmissions, "messages": domain.ListMessages}
+		if k, ok := kinds[p[2]]; ok {
+			s.listRoute(w, r, domain.ListQuery{Kind: k, TaskID: id})
+			return true
+		}
+	}
+	if !(r.Method == "POST" && len(p) == 3 || r.Method == "PATCH" && len(p) == 2) {
+		return false
+	}
+	action := "supplement"
+	if len(p) == 3 {
+		action = p[2]
+	}
+	var b struct {
+		DraftVersion          int64
+		ExpectedRevision      int64
+		ExpectedSpecRevision  int64
+		MemberID              domain.MemberID
+		AppointmentRevisionID domain.RevisionID
+		UnknownQuotaAck       bool
+		SpecPatch             *docflow.TaskSpecPatch
+		Spec                  *docflow.TaskSpecPatch
+		Body                  string
+		ResolveBlock          bool
+		EvidenceRefs          []domain.FixedRef
+		SubmissionID          domain.SubmissionID
+		Reason                string
+		RequiredChanges       string
+		AggregateRefs         []domain.FixedRef
+		Override              bool
+		CancelChildren        []docflow.CancelChildRequest
+		DraftID               domain.TaskDraftID
+		ExpectedVersion       int64
+		Assign                bool
+		Assignment            assignmentFields
+	}
+	if e := decodeWire(w, r, &b); e != nil {
+		s.respond(w, r, 0, nil, e)
+		return true
+	}
+	cmd := command(r, a, b)
+	var result domain.CommitResult
+	var e error
+	switch action {
+	case "publish":
+		version := b.DraftVersion
+		if version == 0 {
+			version = b.ExpectedVersion
+		}
+		result, e = s.cfg.Flow.PublishTaskDraft(r.Context(), cmd, docflow.PublishTaskDraftRequest{TaskID: id, DraftID: b.DraftID, DraftVersion: version, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, Assign: b.Assign, Assignment: b.Assignment.domain()})
+	case "assign":
+		if b.ExpectedSpecRevision < 1 {
+			s.respond(w, r, 0, nil, failure(domain.ErrPreconditionRequired))
+			return true
+		}
+		cmd.ExpectedVersions = append(cmd.ExpectedVersions, domain.VersionExpectation{DocType: domain.DocTypeTask, DocID: string(id), CurrentRevision: b.ExpectedRevision, SpecRevision: b.ExpectedSpecRevision})
+		result, e = s.cfg.Flow.AssignTask(r.Context(), cmd, docflow.AssignTaskRequest{TaskID: id, ExpectedRevision: b.ExpectedRevision, MemberID: b.MemberID, AppointmentRevisionID: b.AppointmentRevisionID, UnknownQuotaAck: b.UnknownQuotaAck})
+	case "supplement":
+		patch := b.SpecPatch
+		if patch == nil {
+			patch = b.Spec
+		}
+		v, err := s.cfg.Flow.SupplementTask(r.Context(), cmd, docflow.SupplementTaskRequest{TaskID: id, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, SpecPatch: patch, Body: b.Body, ResolveBlock: b.ResolveBlock, EvidenceRefs: b.EvidenceRefs})
+		result, e = v.CommitResult, err
+	case "return":
+		v, err := s.cfg.Flow.ReturnTask(r.Context(), cmd, docflow.ReturnTaskRequest{TaskID: id, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, SubmissionID: b.SubmissionID, Reason: b.Reason, RequiredChanges: b.RequiredChanges})
+		result, e = v.CommitResult, err
+	case "accept":
+		v, err := s.cfg.Flow.AcceptTask(r.Context(), cmd, docflow.AcceptTaskRequest{TaskID: id, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, SubmissionID: b.SubmissionID, Reason: b.Reason, Override: b.Override, AggregateRefs: b.AggregateRefs})
+		result, e = v.CommitResult, err
+	case "cancel":
+		v, err := s.cfg.Flow.CancelTask(r.Context(), cmd, docflow.CancelTaskRequest{TaskID: id, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, Reason: b.Reason, CancelChildren: b.CancelChildren})
+		result, e = v.CommitResult, err
+	default:
+		e = failure(domain.ErrNotFound)
+	}
+	s.commitResponse(w, r, 200, result, e)
+	return true
+}
+func (s *Server) view(r *http.Request, fn func(store.ReadRepository) error) error {
+	if s.cfg.Transactions == nil {
+		return failure(domain.ErrNotReady)
+	}
+	return s.cfg.Transactions.View(r.Context(), func(repo store.ReadRepository) error {
+		p, e := repo.List(domain.ListQuery{Kind: domain.ListProjects, Limit: 1})
+		if e != nil {
+			return e
+		}
+		gen, e := repo.ServiceGeneration()
+		if e != nil {
+			return e
+		}
+		*r = *r.WithContext(context.WithValue(r.Context(), snapshotKey{}, readSnapshot{seq: p.ReadAtSeq, generation: gen}))
+		return fn(repo)
+	})
+}
+
+type snapshotKey struct{}
+type readSnapshot struct{ seq, generation int64 }
