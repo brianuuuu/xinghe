@@ -31,6 +31,7 @@ type SupplementTaskRequest struct {
 	Body                                   string
 	ResolveBlock                           bool
 	EvidenceRefs                           []domain.FixedRef
+	message                                directiveMessage
 }
 type ReturnTaskRequest struct {
 	TaskID                                 domain.TaskID
@@ -38,6 +39,7 @@ type ReturnTaskRequest struct {
 	SubmissionID                           domain.SubmissionID
 	Reason                                 string
 	RequiredChanges                        string
+	message                                directiveMessage
 }
 type AcceptTaskRequest struct {
 	TaskID                                 domain.TaskID
@@ -56,6 +58,7 @@ type CancelTaskRequest struct {
 	ExpectedRevision, ExpectedSpecRevision int64
 	Reason                                 string
 	CancelChildren                         []CancelChildRequest
+	message                                directiveMessage
 }
 type TaskActionResult struct {
 	domain.CommitResult
@@ -73,8 +76,8 @@ func actionExpected(cmd domain.CommandContext, id domain.TaskID, rev, spec int64
 	return cmd, e
 }
 func actionTask(r store.ReadRepository, cmd domain.CommandContext, id domain.TaskID) (domain.TaskDocument, error) {
-	if !cmd.Permissions.IsAdmin || cmd.Permissions.PrincipalID != cmd.PrincipalID {
-		return domain.TaskDocument{}, deliveryError(domain.ErrForbidden, "administrator required")
+	if e := requireAdmin(cmd); e != nil {
+		return domain.TaskDocument{}, e
 	}
 	if e := authorize(r, cmd); e != nil {
 		return domain.TaskDocument{}, e
@@ -220,12 +223,8 @@ func persistAction(r store.TxRepository, cmd domain.CommandContext, d domain.Tas
 	if e = r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateTask, Task: &d.Task}); e != nil {
 		return e
 	}
-	if action != "accept" {
-		msg := domain.Message{ID: domain.MessageID("MSG-" + rid), TaskID: d.Task.ID, SenderType: domain.SenderTypeAdmin, SenderID: string(cmd.PrincipalID), TargetType: domain.TargetTypeAdmin, TargetID: "admin", Directive: domain.DirectiveKind(action), Body: body, Refs: append([]domain.FixedRef{{RevisionID: v.ID}}, refs...), ChangeID: cid, CreatedAt: now}
-		if recipient != "" {
-			msg.TargetType = domain.TargetTypeMember
-			msg.TargetID = string(recipient)
-		}
+	if action != "accept" && recipient != "" {
+		msg := domain.Message{ID: domain.MessageID("MSG-" + rid), TaskID: d.Task.ID, SenderType: domain.SenderTypeAdmin, SenderID: string(cmd.PrincipalID), TargetType: domain.TargetTypeMember, TargetID: string(recipient), Directive: domain.DirectiveKind(action), Body: body, Refs: append([]domain.FixedRef{{RevisionID: v.ID}}, refs...), ChangeID: cid, CreatedAt: now}
 		if e = r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateMessage, Message: &msg}); e != nil {
 			return e
 		}
@@ -373,6 +372,9 @@ func (s *Service) SupplementTask(ctx context.Context, cmd domain.CommandContext,
 		if e != nil {
 			return e
 		}
+		if e = validateDirectiveMessage(r, domain.DirectiveSupplement, d.Task.OwnerMemberID, req.message, req.Body); e != nil {
+			return e
+		}
 		now := time.Now().UTC()
 		if req.SpecPatch != nil {
 			prior := d
@@ -403,8 +405,9 @@ func (s *Service) SupplementTask(ctx context.Context, cmd domain.CommandContext,
 		if e = staleDrafts(r, map[domain.TaskID]bool{d.Task.ID: true}, "", now); e != nil {
 			return e
 		}
-		return persistAction(r, cmd, d, cid, "supplement", req.Body, req.EvidenceRefs, d.Task.OwnerMemberID, now)
+		return persistAction(r, cmd, d, cid, "supplement", req.Body, joinRefs(req.EvidenceRefs, req.message.refs), d.Task.OwnerMemberID, now)
 	})
+	err = s.auditRouting(ctx, cmd.PrincipalID, string(req.TaskID), "", err, false)
 	result = restoredStops(result)
 	s.notifyStops(ctx, result, err)
 	return
@@ -466,6 +469,10 @@ func (s *Service) ReturnTask(ctx context.Context, cmd domain.CommandContext, req
 		if e != nil {
 			return e
 		}
+		if e = validateDirectiveMessage(r, domain.DirectiveReturn, sub.MemberID, req.message, req.Reason, req.RequiredChanges, req.message.body); e != nil {
+			return e
+		}
+		body := directiveBody(req.Reason, req.RequiredChanges, req.message.body)
 		now := time.Now().UTC()
 		cid, e := actionChange(r, cmd, d, "return", req.Reason, now)
 		if e != nil {
@@ -492,12 +499,9 @@ func (s *Service) ReturnTask(ctx context.Context, cmd domain.CommandContext, req
 		if e = staleDrafts(r, ids, sub.ID, now); e != nil {
 			return e
 		}
-		body := req.Reason
-		if req.RequiredChanges != "" {
-			body += "\n" + req.RequiredChanges
-		}
-		return persistAction(r, cmd, d, cid, "return", body, []domain.FixedRef{{SubmissionID: sub.ID}}, sub.MemberID, now)
+		return persistAction(r, cmd, d, cid, "return", body, joinRefs([]domain.FixedRef{{SubmissionID: sub.ID}}, req.message.refs), sub.MemberID, now)
 	})
+	err = s.auditRouting(ctx, cmd.PrincipalID, string(req.TaskID), "", err, false)
 	result = restoredStops(result)
 	s.notifyStops(ctx, result, err)
 	return
@@ -635,14 +639,22 @@ func (s *Service) CancelTask(ctx context.Context, cmd domain.CommandContext, req
 			docs = append(docs, d)
 		}
 		now := time.Now().UTC()
-		for _, d := range docs {
+		for i, d := range docs {
+			message := directiveMessage{}
+			if i == 0 {
+				message = req.message
+			}
+			if e = validateDirectiveMessage(r, domain.DirectiveCancel, d.Task.OwnerMemberID, message, req.Reason, message.body); e != nil {
+				return e
+			}
+			body := directiveBody(req.Reason, message.body)
 			cid, e := actionChange(r, cmd, d, "cancel", req.Reason, now)
 			if e != nil {
 				return e
 			}
 			d.Task.BusinessState = domain.BusinessCancelled
 			d.Task.ActiveSubmissionID = ""
-			if e = persistAction(r, cmd, d, cid, "cancel", req.Reason, nil, d.Task.OwnerMemberID, now); e != nil {
+			if e = persistAction(r, cmd, d, cid, "cancel", body, message.refs, d.Task.OwnerMemberID, now); e != nil {
 				return e
 			}
 			if e = stopTask(r, d.Task.ID, now); e != nil {
@@ -651,6 +663,7 @@ func (s *Service) CancelTask(ctx context.Context, cmd domain.CommandContext, req
 		}
 		return staleDrafts(r, ids, "", now)
 	})
+	err = s.auditRouting(ctx, cmd.PrincipalID, string(req.TaskID), "", err, false)
 	result = restoredStops(result)
 	s.notifyStops(ctx, result, err)
 	return

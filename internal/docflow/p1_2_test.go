@@ -68,10 +68,10 @@ func TestAssignTaskAndEpoch(t *testing.T) {
 	if len(page.Runs) != 0 || len(events) != 0 {
 		t.Fatal("publication woke CLI")
 	}
-	req := AssignTaskRequest{TaskID: tid, MemberID: m.ID, AppointmentRevisionID: appt, ExpectedRevision: 1}
-	result, e = s.AssignTask(ctx, cmd("assign"), req)
+	req := AssignTaskRequest{TaskID: tid, MemberID: m.ID, AppointmentRevisionID: appt, ExpectedRevision: 1, ExpectedSpecRevision: 1}
+	result, e = s.AssignTask(ctx, adminAction("assign"), req)
 	require(t, e)
-	replay, e := s.AssignTask(ctx, cmd("assign"), req)
+	replay, e := s.AssignTask(ctx, adminAction("assign"), req)
 	require(t, e)
 	if replay.ChangeID != result.ChangeID {
 		t.Fatal("replay")
@@ -116,21 +116,22 @@ func TestAssignTaskAndEpoch(t *testing.T) {
 		}
 	}
 	req.ExpectedRevision = 2
-	_, e = s.AssignTask(ctx, cmd("active"), req)
+	req.ExpectedSpecRevision = 2
+	_, e = s.AssignTask(ctx, adminAction("active"), req)
 	wantCode(t, e, domain.ErrInvalidTransition)
 	run.State = domain.RunUnknown
 	_, e = db.Transact(ctx, domain.CommandContext{}, func(r store.TxRepository) error {
 		return r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &run})
 	})
 	require(t, e)
-	_, e = s.AssignTask(ctx, cmd("unknown"), req)
+	_, e = s.AssignTask(ctx, adminAction("unknown"), req)
 	wantCode(t, e, domain.ErrRunUnknown)
 	run.State = domain.RunFailed
 	_, e = db.Transact(ctx, domain.CommandContext{}, func(r store.TxRepository) error {
 		return r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &run})
 	})
 	require(t, e)
-	_, e = s.AssignTask(ctx, cmd("again"), req)
+	_, e = s.AssignTask(ctx, adminAction("again"), req)
 	require(t, e)
 	require(t, db.View(ctx, func(r store.ReadRepository) error {
 		a, e := r.Authority(domain.AuthorityQuery{TaskID: tid})
@@ -179,7 +180,7 @@ func TestAssignGatesInTransaction(t *testing.T) {
 	rev, e := s.ReadRevision(ctx, result.RevisionIDs[0])
 	require(t, e)
 	original := rev.Structured.Task.Task
-	req := AssignTaskRequest{TaskID: original.ID, MemberID: m.ID, AppointmentRevisionID: appt, ExpectedRevision: 1}
+	req := AssignTaskRequest{TaskID: original.ID, MemberID: m.ID, AppointmentRevisionID: appt, ExpectedRevision: 1, ExpectedSpecRevision: 1}
 	for _, mode := range []string{"blocked", "clarification", "group", "acceptance", "cancelled"} {
 		t.Run(mode, func(t *testing.T) {
 			task := original
@@ -199,7 +200,7 @@ func TestAssignGatesInTransaction(t *testing.T) {
 				return r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateTask, Task: &task})
 			})
 			require(t, e)
-			_, e = s.AssignTask(ctx, cmd(mode), req)
+			_, e = s.AssignTask(ctx, adminAction(mode), req)
 			wantCode(t, e, domain.ErrInvalidTransition)
 		})
 	}
@@ -210,7 +211,7 @@ func TestAssignGatesInTransaction(t *testing.T) {
 	disabled := false
 	_, e = s.UpdateMember(ctx, cmd("disable"), m.ID, member.MemberPatch{Enabled: &disabled}, 1)
 	require(t, e)
-	_, e = s.AssignTask(ctx, cmd("disabled-assign"), req)
+	_, e = s.AssignTask(ctx, adminAction("disabled-assign"), req)
 	wantCode(t, e, domain.ErrInvalidTransition)
 	enabled := true
 	poolID := domain.QuotaPoolID("pool")
@@ -220,10 +221,10 @@ func TestAssignGatesInTransaction(t *testing.T) {
 	require(t, e)
 	_, e = s.UpdateMember(ctx, cmd("enable"), m.ID, member.MemberPatch{Enabled: &enabled, QuotaPoolID: &poolID}, 2)
 	require(t, e)
-	_, e = s.AssignTask(ctx, cmd("quota-unknown"), req)
+	_, e = s.AssignTask(ctx, adminAction("quota-unknown"), req)
 	wantCode(t, e, domain.ErrQuotaUnknown)
 	req.UnknownQuotaAck = true
-	_, e = s.AssignTask(ctx, cmd("quota-ack"), req)
+	_, e = s.AssignTask(ctx, adminAction("quota-ack"), req)
 	require(t, e)
 }
 

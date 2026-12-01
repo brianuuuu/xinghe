@@ -138,6 +138,13 @@ func (r *readRepository) List(q domain.ListQuery) (p domain.Page, err error) {
 		where += " AND kind=?"
 		args = append(args, q.MessageKind)
 	}
+	if q.MessageRunID != "" {
+		if q.Kind != domain.ListMessages {
+			return p, problem(domain.ErrInvalidRequest, "message run filter unsupported")
+		}
+		where += " AND run_id=?"
+		args = append(args, q.MessageRunID)
+	}
 	if q.View != "" && q.View != "all" {
 		if q.Kind != domain.ListTasks {
 			return p, problem(domain.ErrInvalidRequest, "view unsupported")
@@ -226,8 +233,15 @@ func (r *readRepository) List(q domain.ListQuery) (p domain.Page, err error) {
 		where += " AND doc_type=? AND doc_id=?"
 		args = append(args, q.DocType, q.DocID)
 	}
-	args = append(args, q.Limit+1)
-	rows, e := r.q.QueryContext(r.ctx, "SELECT "+m.names()+" FROM "+m.table+" WHERE "+where+" ORDER BY id ASC LIMIT ?", args...)
+	order, limit := "id ASC", q.Limit+1
+	if q.Latest {
+		if (q.Kind != domain.ListRuns && q.Kind != domain.ListMessages) || q.Cursor != "" || q.Limit != 1 {
+			return p, problem(domain.ErrInvalidRequest, "latest requires a single run or message")
+		}
+		order, limit = "rtrim(created_at,'Z') DESC,id DESC", 1
+	}
+	args = append(args, limit)
+	rows, e := r.q.QueryContext(r.ctx, "SELECT "+m.names()+" FROM "+m.table+" WHERE "+where+" ORDER BY "+order+" LIMIT ?", args...)
 	if e != nil {
 		return p, readError(e)
 	}

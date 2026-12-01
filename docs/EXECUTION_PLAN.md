@@ -123,6 +123,10 @@ P1-7 已实现（2026-12-01）：`web/src/` 拆分大厅、三栏工作台及共
 | **P2-5** | L1 助理澄清/提案、热切换与共享额度池 | `internal/assistant/`、`internal/member/quota.go` | ① 实现 `POST /decisions`、`PATCH /decisions/{id}`、`POST /decisions/{id}/confirm` 与 `/reject` 与无 `task_id` 助理起草 Run（`policy_version` + `authorization_change_id` + `service_generation` fencing，纯只读起草允许最多 1 次无副作用格式修复）；② 确认前重验 `expected_version` 与全量 `base_refs`，变更即标 `stale`；③ 实现 `PUT /assistant/policy` 热切换与清空（即时失效旧草稿并停旧助理 Run，API 拒启 L2/L3）；④ 实现共享额度池并发预留估算、`usage_records` 采集与人工校准（未知保持 `NULL`） | P2-2, P2-4 | 切换助理零代码改动且旧待确认立即失效；无确认不触发正式发布/唤醒；同池多成员不重复计量；禁用助理后全功能仍可手动闭环 |
 | **P2-6** | `web/` 双页面全量交互对齐与体验验收 | `web/src/` | ① 补齐 `ARCHITECTURE.md §7.6` 全部双页面交互：任务流 DAG 泳道与自适应连线、文档版本 Diff、协作流频道/搜索/`@` 与 `/` 联想（带池余量与 IME 保护）、固定引用 chips、全局待决策跳转、额度校准、目录解绑审批确认弹窗与直接验收理由输入；② 浅/深双模式全界面对比度（WCAG AA ≥ 4.5:1）与 1280/1366 窄屏折叠验收 | P1-7, P2-5 | 双页面全路径端到端实测通过；零啰嗦提示文案；浅/深双模式无对比度与布局缺陷 |
 
+**P2-1 实现记录**
+
+已接入结构化指令、Run 文件事件与交付正文的定向拦截，拒绝记录独立提交至 `runtime_audit`。静态询问从事务快照汇总进展，覆盖全部业务状态。唤醒询问使用固定任命与独立只读授权，复用版本、额度与租约检查。自动化测试覆盖静态询问启动 0 次、唤醒重投启动 1 次，以及询问 Run 回收进展、释放租约且无目录锁、快照或交付。进程测试使用本机测试 CLI。
+
 ### 4.2 P2 退出门槛
 - [ ] **完整多 Harness 协同实机跑通**：`Codex-助理 (L1 起草)` → `管理员确认` → `Antigravity (agy)-方案 (固定模型)` → `Codex-实现 (编码交付)` → `Antigravity (agy)-评审 (与 Codex 实现不同模型，独立冻结副本)` → `退回返工 / 验收` 全链路真机跑通且历史可追溯。
 - [ ] **星型与 L1 门禁实测**：跨成员 `@` 三入口全拦截；`inquire_static` 零 CLI 唤醒；未确认草稿零生效；助理热切换与无助理全手动闭环均通过。

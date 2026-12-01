@@ -104,6 +104,11 @@ func (s *WakeupScheduler) StepOnce(ctx context.Context) (int, error) {
 		if e != nil && !staleWakeup(e) {
 			return count, e
 		}
+		if e != nil && run.Purpose == domain.RunPurposeInquire {
+			if e = s.rejectQueuedInquiry(ctx, run.ID, e); e != nil {
+				return count, e
+			}
+		}
 		if e == nil && claimed {
 			handle, launchErr := s.Launcher.Launch(ctx, run)
 			count++
@@ -142,6 +147,11 @@ func (s *WakeupScheduler) StepOnce(ctx context.Context) (int, error) {
 				if err = r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &current, ExpectedRunState: domain.RunStarting}); err != nil {
 					return err
 				}
+				if current.Purpose == domain.RunPurposeInquire && current.State == domain.RunFailed {
+					if err = releaseRunLease(r, current); err != nil {
+						return err
+					}
+				}
 				return auditRun(r, current, action)
 			})
 			cancel()
@@ -156,6 +166,30 @@ func (s *WakeupScheduler) StepOnce(ctx context.Context) (int, error) {
 	}
 	return count, e
 }
+
+func (s *WakeupScheduler) rejectQueuedInquiry(ctx context.Context, id domain.RunID, cause error) error {
+	var app *domain.AppError
+	if !errors.As(cause, &app) {
+		return cause
+	}
+	_, err := s.Transactions.Transact(ctx, domain.CommandContext{}, func(r store.TxRepository) error {
+		run, err := r.Run(id)
+		if err != nil || run.State != domain.RunQueued || run.ServiceGeneration != s.ServiceGeneration {
+			return err
+		}
+		now := time.Now().UTC()
+		run.State, run.EndedAt, run.LastErrorCode = domain.RunFailed, &now, app.Code
+		if err = r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &run, ExpectedRunState: domain.RunQueued}); err != nil {
+			return err
+		}
+		if err = releaseRunLease(r, run); err != nil {
+			return err
+		}
+		return auditRun(r, run, "run_failed")
+	})
+	return err
+}
+
 func (s *WakeupScheduler) Run(ctx context.Context) error {
 	interval := s.PollInterval
 	if interval <= 0 {

@@ -131,6 +131,10 @@ func collectorAudit(ctx context.Context, tx store.TxStore, spec domain.RunSpec, 
 		if errors.As(cause, &app) {
 			code = app.Code
 		}
+		action := "collection_rejected"
+		if code == domain.ErrForbiddenCrossMember {
+			action = "cross_member_blocked"
+		}
 		if unknown {
 			run, e := r.Run(spec.RunID)
 			if e != nil {
@@ -144,7 +148,7 @@ func collectorAudit(ctx context.Context, tx store.TxStore, spec domain.RunSpec, 
 				}
 			}
 		}
-		return r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRuntimeAudit, RuntimeAudit: &domain.RuntimeAudit{ID: domain.AuditID(fmt.Sprintf("AUD-%s-%d", spec.RunID, now.UnixNano())), RunID: spec.RunID, PrincipalID: "runtime", Action: "collection_rejected", SubjectID: string(spec.RunID), Details: domain.RuntimeAuditDetails{Code: code, Message: cause.Error()}, CreatedAt: now}})
+		return r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRuntimeAudit, RuntimeAudit: &domain.RuntimeAudit{ID: domain.AuditID(fmt.Sprintf("AUD-%s-%d", spec.RunID, now.UnixNano())), RunID: spec.RunID, PrincipalID: "runtime", Action: action, SubjectID: string(spec.RunID), Details: domain.RuntimeAuditDetails{Code: code, Message: cause.Error()}, CreatedAt: now}})
 	})
 	return err
 }
@@ -194,7 +198,7 @@ func parseEvent(raw []byte, s domain.RunSpec, seq int64) (domain.RunEvent, error
 	if e := json.Unmarshal(raw, &w); e != nil {
 		return ev, invalidResult(e)
 	}
-	if w.Target.Type != domain.TargetTypeAdmin {
+	if w.Target.Type != domain.TargetTypeAdmin || w.Target.ID != "admin" {
 		return ev, &domain.AppError{Code: domain.ErrForbiddenCrossMember, Message: "events may target only admin"}
 	}
 	at, e := time.Parse(time.RFC3339Nano, w.OccurredAt)
@@ -205,7 +209,7 @@ func parseEvent(raw []byte, s domain.RunSpec, seq int64) (domain.RunEvent, error
 	if e != nil {
 		return ev, invalidResult(e)
 	}
-	if w.SchemaVersion != 1 || w.RunID != s.RunID || w.TaskID != s.Fence.TaskID || w.MemberID != s.Fence.MemberID || w.LeaseEpoch != s.Fence.LeaseEpoch || w.ServiceGeneration != s.Fence.ServiceGeneration || w.Seq != seq || seq < 1 || !w.Kind.Valid() || w.Target.ID != "admin" {
+	if w.SchemaVersion != 1 || w.RunID != s.RunID || w.TaskID != s.Fence.TaskID || w.MemberID != s.Fence.MemberID || w.LeaseEpoch != s.Fence.LeaseEpoch || w.ServiceGeneration != s.Fence.ServiceGeneration || w.Seq != seq || seq < 1 || !w.Kind.Valid() {
 		return ev, invalidResult(fmt.Errorf("event identity mismatch"))
 	}
 	if w.Kind == domain.ReportHelpBlock && (strings.TrimSpace(w.Body) == "" || len(rr) == 0) {
@@ -245,6 +249,20 @@ func CollectEvents(ctx context.Context, spec domain.RunSpec, eventsDir string, n
 			if e != nil {
 				return e
 			}
+			members, e := store.MemberHandles(r, ev.Body)
+			if e != nil {
+				return e
+			}
+			if e = domain.ValidateMemberRoute(spec.Fence.MemberID, ev.TargetType, ev.TargetID, ev.Body, members); e != nil {
+				return e
+			}
+			run, e := r.Run(spec.RunID)
+			if e != nil {
+				return e
+			}
+			if run.Purpose == domain.RunPurposeInquire && ev.Kind == domain.ReportDeliver {
+				return &domain.AppError{Code: domain.ErrInvalidTransition, Message: "inquiry runs cannot deliver"}
+			}
 			if e = r.CheckFence(spec.Fence); e != nil {
 				return e
 			}
@@ -254,7 +272,7 @@ func CollectEvents(ctx context.Context, spec domain.RunSpec, eventsDir string, n
 			return nil
 		})
 		if err != nil {
-			return nextSeq, errors.Join(err, collectorAudit(ctx, tx, spec, err, false))
+			return nextSeq, errors.Join(err, collectorAudit(context.WithoutCancel(ctx), tx, spec, err, false))
 		}
 		if ev.Kind == domain.ReportHelpBlock {
 			if onHelpBlock == nil || stopTree == nil {
@@ -272,6 +290,9 @@ func CollectEvents(ctx context.Context, spec domain.RunSpec, eventsDir string, n
 	}
 }
 func CollectFinalResult(ctx context.Context, spec domain.RunSpec, draft RunDraftPaths, cliOut domain.CLIOutput, workdirRoot, baseSnapshotHash string, objects store.ObjectStore, tx store.TxStore, submitter CandidateSubmitter) (result domain.CommitResult, err error) {
+	if spec.Purpose == domain.RunPurposeInquire {
+		return result, &domain.AppError{Code: domain.ErrInvalidTransition, Message: "inquiry runs cannot deliver"}
+	}
 	defer func() {
 		if err != nil {
 			// A rejected execution may already have changed the workdir. Never

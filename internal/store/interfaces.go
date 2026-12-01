@@ -38,6 +38,7 @@ type TxRepository interface {
 	ApplyRuntime(domain.RuntimeMutation) error
 	AppendChange(domain.Change) error
 	AppendOutbox(domain.OutboxEvent) error
+	SetInquirySummary(domain.InquirySummary)
 }
 type ObjectStore interface {
 	PutVerified(context.Context, io.Reader, domain.ObjectExpectation) (domain.ObjectRef, error)

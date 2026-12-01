@@ -84,6 +84,10 @@ func (r *repository) AppendOutbox(v domain.OutboxEvent) (err error) {
 	}
 	return r.c.QueryRowContext(r.ctx, "SELECT last_insert_rowid()").Scan(&r.result.OutboxSeq)
 }
+
+func (r *repository) SetInquirySummary(summary domain.InquirySummary) {
+	r.result.Summary = &summary
+}
 func (r *repository) ApplyBusiness(m domain.BusinessMutation) (err error) {
 	defer func() { r.remember(err) }()
 	if m.Kind == domain.BusinessDeleteProjectBinding {
@@ -215,10 +219,18 @@ func (r *repository) ApplyBusiness(m domain.BusinessMutation) (err error) {
 		return r.save(assistantDraftRecord(m.AssistantDraft), true)
 	case domain.BusinessMutateMessage:
 		v := m.Message
-		if !v.SenderType.Valid() || !v.TargetType.Valid() || (v.SenderType == domain.SenderTypeMember && (v.TargetType != domain.TargetTypeAdmin || !v.Report.Valid() || v.Directive != "")) || (v.SenderType != domain.SenderTypeMember && (!v.Directive.Valid() || v.Report != "")) {
+		adminDirective := v.SenderType == domain.SenderTypeAdmin && v.TargetType == domain.TargetTypeMember && v.TargetID != "" && v.TargetID != "admin" && v.Directive.Valid() && v.Report == ""
+		memberReport := v.SenderType == domain.SenderTypeMember && v.TargetType == domain.TargetTypeAdmin && v.TargetID == "admin" && v.Report.Valid() && v.Directive == ""
+		if !adminDirective && !memberReport {
 			return problem(domain.ErrInvalidRequest, "invalid message direction")
 		}
-		return r.save(messageRecord(v), false)
+		if err = r.save(messageRecord(v), false); err != nil {
+			return err
+		}
+		if r.result.MessageID == "" {
+			r.result.MessageID = v.ID
+		}
+		return nil
 	}
 	return problem(domain.ErrInvalidRequest, "unknown business mutation")
 }
@@ -297,7 +309,7 @@ func (r *repository) ApplyRuntime(m domain.RuntimeMutation) (err error) {
 		if !errors.Is(err, sql.ErrNoRows) {
 			return readError(err)
 		}
-		if v.Seq <= 0 || !v.Kind.Valid() || v.TargetType != domain.TargetTypeAdmin {
+		if v.Seq <= 0 || !v.Kind.Valid() || v.TargetType != domain.TargetTypeAdmin || v.TargetID != "admin" {
 			return problem(domain.ErrInvalidRequest, "invalid run event")
 		}
 		if err = r.save(record{table: "run_events", key: "run_id", columns: []column{col("run_id", &v.RunID), col("seq", &v.Seq), col("kind", &v.Kind), js("payload_json", v), col("content_sha256", &v.ContentSHA256), col("received_at", &v.ReceivedAt)}}, false); err != nil {

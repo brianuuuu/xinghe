@@ -194,7 +194,7 @@ type RuntimeAudit struct {
 }
 type RuntimeAuditDetails struct {
 	Probe         *CLICapabilities
-	Code          ErrorCode
+	Code          ErrorCode `json:"code,omitempty"`
 	Message       string
 	Evidence      []FixedRef
 	Process       *ProcessHandle

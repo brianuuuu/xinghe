@@ -14,16 +14,20 @@ type AssignTaskRequest struct {
 	MemberID              domain.MemberID
 	AppointmentRevisionID domain.RevisionID
 	ExpectedRevision      int64
+	ExpectedSpecRevision  int64
 	UnknownQuotaAck       bool
+	message               directiveMessage
 }
 
 func (s *Service) AssignTask(ctx context.Context, cmd domain.CommandContext, req AssignTaskRequest) (domain.CommitResult, error) {
-	var e error
-	cmd, e = expected(cmd, domain.DocTypeTask, string(req.TaskID), req.ExpectedRevision)
+	if err := requireAdmin(cmd); err != nil {
+		return domain.CommitResult{}, err
+	}
+	cmd, e := actionExpected(cmd, req.TaskID, req.ExpectedRevision, req.ExpectedSpecRevision)
 	if e != nil {
 		return domain.CommitResult{}, e
 	}
-	return s.transactions.Transact(ctx, cmd, func(r store.TxRepository) error {
+	result, e := s.transactions.Transact(ctx, cmd, func(r store.TxRepository) error {
 		if e := authorize(r, cmd); e != nil {
 			return e
 		}
@@ -33,6 +37,7 @@ func (s *Service) AssignTask(ctx context.Context, cmd domain.CommandContext, req
 		}
 		return assignTask(r, cmd, req, domain.ChangeID(cid), true)
 	})
+	return result, s.auditRouting(ctx, cmd.PrincipalID, string(req.TaskID), "", e, false)
 }
 func assignTask(r store.TxRepository, cmd domain.CommandContext, req AssignTaskRequest, cid domain.ChangeID, appendChange bool) error {
 	if req.TaskID == "" || req.MemberID == "" || req.AppointmentRevisionID == "" {
@@ -43,6 +48,9 @@ func assignTask(r store.TxRepository, cmd domain.CommandContext, req AssignTaskR
 		return e
 	}
 	t := *a.Task
+	if e = validateDirectiveMessage(r, domain.DirectiveAssign, req.MemberID, req.message, req.message.body); e != nil {
+		return e
+	}
 	if e = activeProject(r, t.ProjectID); e != nil {
 		return e
 	}
@@ -81,29 +89,11 @@ func assignTask(r store.TxRepository, cmd domain.CommandContext, req AssignTaskR
 	if e != nil {
 		return e
 	}
-	ar, e := readContent(r, req.AppointmentRevisionID)
-	if e != nil {
+	if e = checkAssignEligibility(r, ma, req.AppointmentRevisionID, req.UnknownQuotaAck); e != nil {
 		return e
 	}
-	if ar.DocType != domain.DocTypeAppointment || ar.Structured.Appointment == nil || ar.Structured.Appointment.MemberID != req.MemberID || ar.Structured.Appointment.RevokedAt != nil {
-		return invalid("appointment revision does not belong to member")
-	}
-	ap, e := r.Authority(domain.AuthorityQuery{AppointmentID: domain.AppointmentID(ar.DocID)})
-	if e != nil {
+	if e = requireIdleTask(r, t.ID); e != nil {
 		return e
-	}
-	if e = member.CheckAssignEligibility(*ma.Member, ma.QuotaPool, *ap.Appointment, req.UnknownQuotaAck); e != nil {
-		return e
-	}
-	state, e := r.TaskOpenRunState(t.ID)
-	if e != nil {
-		return e
-	}
-	if state == domain.RunUnknown {
-		return &domain.AppError{Code: domain.ErrRunUnknown, Message: "task has unknown run"}
-	}
-	if state != "" {
-		return &domain.AppError{Code: domain.ErrInvalidTransition, Message: "task has active run"}
 	}
 	gen, e := r.ServiceGeneration()
 	if e != nil {
@@ -129,10 +119,7 @@ func assignTask(r store.TxRepository, cmd domain.CommandContext, req AssignTaskR
 		return invalid("task content missing")
 	}
 	now := time.Now().UTC()
-	epoch := int64(1)
-	if a.Lease != nil {
-		epoch = a.Lease.Epoch + 1
-	}
+	epoch := nextLeaseEpoch(a.Lease)
 	if t.OwnerMemberID != req.MemberID || t.AppointmentRevisionID != req.AppointmentRevisionID {
 		t.SpecRevision++
 	}
@@ -169,15 +156,14 @@ func assignTask(r store.TxRepository, cmd domain.CommandContext, req AssignTaskR
 		refs = append(refs, domain.FixedRef{SubmissionID: t.TargetSubmissionID})
 	}
 	run := domain.Run{ID: domain.RunID(runID), TaskID: t.ID, MemberID: req.MemberID, Purpose: purpose, State: domain.RunQueued, AuthorizationChangeID: cid, AuthorizationKey: string(cid) + "/assign/" + string(t.ID), TaskRevisionID: rev.ID, SpecRevision: t.SpecRevision, AppointmentRevisionID: req.AppointmentRevisionID, LeaseEpoch: epoch, ServiceGeneration: gen, ContextRefs: refs, CreatedAt: now}
-	if e = r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &run}); e != nil {
+	if e = persistRunLease(r, &run, now); e != nil {
 		return e
 	}
-	expires := now.Add(time.Hour)
-	lease := domain.Lease{TaskID: t.ID, RunID: run.ID, MemberID: req.MemberID, Epoch: epoch, ServiceGeneration: gen, ExpiresAt: &expires}
-	if e = r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateLease, Lease: &lease}); e != nil {
-		return e
+	body := "assign"
+	if req.message.body != "" {
+		body += "\n" + req.message.body
 	}
-	msg := domain.Message{ID: domain.MessageID(mid), TaskID: t.ID, SenderType: domain.SenderTypeAdmin, SenderID: string(cmd.PrincipalID), TargetType: domain.TargetTypeMember, TargetID: string(req.MemberID), Directive: domain.DirectiveAssign, Body: "assign", Refs: refs, RunID: run.ID, ChangeID: cid, CreatedAt: now}
+	msg := domain.Message{ID: domain.MessageID(mid), TaskID: t.ID, SenderType: domain.SenderTypeAdmin, SenderID: string(cmd.PrincipalID), TargetType: domain.TargetTypeMember, TargetID: string(req.MemberID), Directive: domain.DirectiveAssign, Body: body, Refs: append(refs, req.message.refs...), RunID: run.ID, ChangeID: cid, CreatedAt: now}
 	if e = r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateMessage, Message: &msg}); e != nil {
 		return e
 	}
@@ -187,4 +173,57 @@ func assignTask(r store.TxRepository, cmd domain.CommandContext, req AssignTaskR
 		}
 	}
 	return nil
+}
+
+func checkAssignEligibility(r store.ReadRepository, a domain.AuthoritySnapshot, appointment domain.RevisionID, ack bool) error {
+	ap, err := fixedAppointment(r, a.Member.ID, appointment)
+	if err != nil {
+		return err
+	}
+	return member.CheckAssignEligibility(*a.Member, a.QuotaPool, ap, ack)
+}
+
+func fixedAppointment(r store.ReadRepository, memberID domain.MemberID, appointment domain.RevisionID) (domain.Appointment, error) {
+	ar, err := readContent(r, appointment)
+	if err != nil {
+		return domain.Appointment{}, err
+	}
+	if ar.DocType != domain.DocTypeAppointment || ar.Structured.Appointment == nil || ar.Structured.Appointment.MemberID != memberID || ar.Structured.Appointment.RevokedAt != nil {
+		return domain.Appointment{}, invalid("appointment revision does not belong to member")
+	}
+	ap, err := r.Authority(domain.AuthorityQuery{AppointmentID: domain.AppointmentID(ar.DocID)})
+	if err != nil {
+		return domain.Appointment{}, err
+	}
+	return *ap.Appointment, nil
+}
+
+func requireIdleTask(r store.ReadRepository, taskID domain.TaskID) error {
+	state, err := r.TaskOpenRunState(taskID)
+	if err != nil {
+		return err
+	}
+	if state == domain.RunUnknown {
+		return deliveryError(domain.ErrRunUnknown, "task has unknown run")
+	}
+	if state != "" {
+		return deliveryError(domain.ErrInvalidTransition, "task has active run")
+	}
+	return nil
+}
+
+func nextLeaseEpoch(lease *domain.Lease) int64 {
+	if lease == nil {
+		return 1
+	}
+	return lease.Epoch + 1
+}
+
+func persistRunLease(r store.TxRepository, run *domain.Run, now time.Time) error {
+	if err := r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: run}); err != nil {
+		return err
+	}
+	expires := now.Add(time.Hour)
+	lease := domain.Lease{TaskID: run.TaskID, RunID: run.ID, MemberID: run.MemberID, Epoch: run.LeaseEpoch, ServiceGeneration: run.ServiceGeneration, ExpiresAt: &expires}
+	return r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateLease, Lease: &lease})
 }

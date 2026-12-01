@@ -419,3 +419,39 @@ func TestCollectorRejectionsCommitAudit(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectorBlocksCrossMemberRoutes(t *testing.T) {
+	for name, replace := range map[string][2]string{
+		"target_type": {`"type": "admin"`, `"type": "member"`},
+		"target_id":   {`"id": "admin"`, `"id": "M-002"`},
+		"member_id":   {`已完成材料整理，正在核对引用`, `请检查（@M-002）`},
+		"handle":      {`已完成材料整理，正在核对引用`, `请转给 @reviewer`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, spec, paths, _ := collectorSetup(t)
+			ctx := context.Background()
+			_, err := b.DB.Transact(ctx, domain.CommandContext{}, func(r store.TxRepository) error {
+				other := domain.Member{ID: "M-002", Name: "reviewer", Harness: domain.HarnessCodex, Model: "fixed", Enabled: true, Version: 1}
+				return r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateMember, Member: &other})
+			})
+			schedulerMust(t, err)
+			tx := &auditedCollectorTx{TxStore: b.DB}
+			raw := strings.Replace(string(appendix(t, "C.2")), replace[0], replace[1], 1)
+			writeSnapshotFile(t, paths.EventsDir, "000001.json", raw)
+			seq, err := CollectEvents(ctx, spec, paths.EventsDir, 1, tx, nil, nil)
+			snapshotCode(t, err, domain.ErrForbiddenCrossMember)
+			if seq != 1 || len(tx.codes) != 1 || tx.codes[0] != domain.ErrForbiddenCrossMember {
+				t.Fatal(seq, tx.codes)
+			}
+			schedulerMust(t, b.DB.View(ctx, func(r store.ReadRepository) error {
+				ev, e := r.RunEvent(spec.RunID, 1)
+				schedulerMust(t, e)
+				page, e := r.List(domain.ListQuery{Kind: domain.ListMessages, TaskID: spec.Fence.TaskID, Limit: 10})
+				if ev != nil || len(page.Messages) != 0 {
+					t.Fatal("rejected event or message was persisted", ev, page.Messages)
+				}
+				return e
+			}))
+		})
+	}
+}

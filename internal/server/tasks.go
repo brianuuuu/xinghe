@@ -2,10 +2,12 @@ package server
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+
 	"github.com/brianuuuu/xinghe/internal/docflow"
 	"github.com/brianuuuu/xinghe/internal/domain"
 	"github.com/brianuuuu/xinghe/internal/store"
-	"net/http"
 )
 
 type fixedRefFields struct {
@@ -132,6 +134,13 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 		ExpectedVersion       int64
 		Assign                bool
 		Assignment            assignmentFields
+		Mode                  string
+		Directive             domain.DirectiveKind
+		TargetType            json.RawMessage
+		TargetID              string
+		TargetMemberID        domain.MemberID
+		SenderType            json.RawMessage
+		Refs                  []domain.FixedRef
 	}
 	if e := decodeWire(w, r, &b); e != nil {
 		s.respond(w, r, 0, nil, e)
@@ -140,7 +149,35 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 	cmd := command(r, a, b)
 	var result domain.CommitResult
 	var e error
+	var sender domain.SenderType
+	var targetType domain.TargetType
+	if len(b.TargetType) != 0 {
+		if err := json.Unmarshal(b.TargetType, &targetType); err != nil || targetType == "" {
+			targetType = "invalid"
+		}
+	}
+	if len(b.SenderType) != 0 {
+		// Any explicit value other than "admin" reaches the impersonation gate.
+		_ = json.Unmarshal(b.SenderType, &sender)
+		if action != "inquire" && action != "messages" {
+			if err := s.cfg.Flow.ValidateTaskSender(r.Context(), cmd, id, sender, true); err != nil {
+				s.respond(w, r, 0, nil, err)
+				return true
+			}
+		}
+	}
+	if action != "inquire" && action != "messages" && (targetType != "" || b.TargetID != "" || b.TargetMemberID != "" || b.Directive != "" || b.Mode != "" || b.Refs != nil) {
+		s.respond(w, r, 0, nil, failure(domain.ErrInvalidRequest))
+		return true
+	}
 	switch action {
+	case "inquire":
+		v, err := s.cfg.Flow.InquireTask(r.Context(), cmd, docflow.InquireTaskRequest{TaskID: id, Mode: b.Mode, MemberID: b.MemberID, TargetType: targetType, TargetID: b.TargetID, SenderType: sender, SenderTypeProvided: len(b.SenderType) != 0, Body: b.Body, Refs: b.Refs, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, AppointmentRevisionID: b.AppointmentRevisionID, UnknownQuotaAck: b.UnknownQuotaAck})
+		s.commitResponse(w, r, 200, v.CommitResult, err)
+		return true
+	case "messages":
+		v, err := s.cfg.Flow.SendMessage(r.Context(), cmd, docflow.SendMessageRequest{TaskID: id, Directive: b.Directive, TargetType: targetType, TargetID: b.TargetID, TargetMemberID: b.TargetMemberID, SenderType: sender, SenderTypeProvided: len(b.SenderType) != 0, Body: b.Body, Refs: b.Refs, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, AppointmentRevisionID: b.AppointmentRevisionID, UnknownQuotaAck: b.UnknownQuotaAck, SpecPatch: b.SpecPatch, ResolveBlock: b.ResolveBlock, EvidenceRefs: b.EvidenceRefs, SubmissionID: b.SubmissionID, Reason: b.Reason, RequiredChanges: b.RequiredChanges, CancelChildren: b.CancelChildren})
+		result, e = v.CommitResult, err
 	case "publish":
 		version := b.DraftVersion
 		if version == 0 {
@@ -148,12 +185,7 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 		}
 		result, e = s.cfg.Flow.PublishTaskDraft(r.Context(), cmd, docflow.PublishTaskDraftRequest{TaskID: id, DraftID: b.DraftID, DraftVersion: version, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, Assign: b.Assign, Assignment: b.Assignment.domain()})
 	case "assign":
-		if b.ExpectedSpecRevision < 1 {
-			s.respond(w, r, 0, nil, failure(domain.ErrPreconditionRequired))
-			return true
-		}
-		cmd.ExpectedVersions = append(cmd.ExpectedVersions, domain.VersionExpectation{DocType: domain.DocTypeTask, DocID: string(id), CurrentRevision: b.ExpectedRevision, SpecRevision: b.ExpectedSpecRevision})
-		result, e = s.cfg.Flow.AssignTask(r.Context(), cmd, docflow.AssignTaskRequest{TaskID: id, ExpectedRevision: b.ExpectedRevision, MemberID: b.MemberID, AppointmentRevisionID: b.AppointmentRevisionID, UnknownQuotaAck: b.UnknownQuotaAck})
+		result, e = s.cfg.Flow.AssignTask(r.Context(), cmd, docflow.AssignTaskRequest{TaskID: id, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, MemberID: b.MemberID, AppointmentRevisionID: b.AppointmentRevisionID, UnknownQuotaAck: b.UnknownQuotaAck})
 	case "supplement":
 		patch := b.SpecPatch
 		if patch == nil {

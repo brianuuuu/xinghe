@@ -82,6 +82,8 @@ func helper(mode string) {
 			Args       []string
 			Input, Cwd string
 		}{args, string(b), cwd})
+	case "inquire_events":
+		runInquiryHelper()
 	case "sleep":
 		for {
 			time.Sleep(time.Second)

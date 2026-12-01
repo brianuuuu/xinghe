@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/brianuuuu/xinghe/internal/domain"
+	"github.com/brianuuuu/xinghe/internal/star"
 	"github.com/brianuuuu/xinghe/internal/store"
 	"gopkg.in/yaml.v3"
 )
@@ -99,7 +100,7 @@ func (s *Service) SubmitCandidate(ctx context.Context, c domain.Candidate) (doma
 		return domain.CommitResult{}, e
 	}
 	cmd := domain.CommandContext{PrincipalID: "runtime", IdempotencyKey: "delivery/" + string(c.RunID), RequestSHA256: hash(string(raw))}
-	return s.transactions.Transact(ctx, cmd, func(r store.TxRepository) error {
+	result, e := s.transactions.Transact(ctx, cmd, func(r store.TxRepository) error {
 		old, e := r.SubmissionByRun(c.RunID)
 		if e != nil {
 			return e
@@ -116,6 +117,11 @@ func (s *Service) SubmitCandidate(ctx context.Context, c domain.Candidate) (doma
 		}
 		if run.TaskID != c.TaskID || run.MemberID != c.MemberID || run.TaskRevisionID != c.TaskRevisionID || run.SpecRevision != c.SpecRevision || run.AppointmentRevisionID != c.AppointmentRevisionID || run.LeaseEpoch != c.LeaseEpoch || run.ServiceGeneration != c.ServiceGeneration || run.State == domain.RunUnknown || run.State.IsTerminal() {
 			return deliveryError(domain.ErrLeaseLost, "run identity or state changed")
+		}
+		for _, body := range []string{c.Summary, string(report), c.BlockReason} {
+			if e = validateMemberReport(r, c.MemberID, domain.ReportDeliver, domain.TargetTypeAdmin, "admin", body); e != nil {
+				return e
+			}
 		}
 		if e = r.CheckFence(candidateFence(c)); e != nil {
 			return e
@@ -251,6 +257,7 @@ func (s *Service) SubmitCandidate(ctx context.Context, c domain.Candidate) (doma
 		}
 		return nil
 	})
+	return result, s.auditRouting(ctx, "runtime", string(c.TaskID), c.RunID, e, false)
 }
 func updateDeliveryTask(r store.TxRepository, t domain.Task, summary string, cid domain.ChangeID, now time.Time) (domain.Revision, error) {
 	old, e := r.Revision(t.CurrentRevisionID)
@@ -292,12 +299,15 @@ func clearDeliveryLease(r store.TxRepository, l *domain.Lease, id domain.RunID) 
 	return r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateLease, Lease: &v})
 }
 func (s *Service) RecordHelpBlock(ctx context.Context, ev domain.RunEvent) error {
-	if ev.Kind != domain.ReportHelpBlock || ev.TargetType != domain.TargetTypeAdmin || ev.TargetID != "admin" || strings.TrimSpace(ev.Body) == "" || len(ev.Refs) == 0 {
-		return invalid("help_block requires admin target, reason and evidence")
+	if ev.Kind != domain.ReportHelpBlock || strings.TrimSpace(ev.Body) == "" || len(ev.Refs) == 0 {
+		return invalid("help_block requires reason and evidence")
 	}
 	// ReceivedAt is collector-local; identity of a replay is the immutable raw event hash.
 	cmd := domain.CommandContext{PrincipalID: "runtime", IdempotencyKey: fmt.Sprintf("help/%s/%d", ev.RunID, ev.Seq), RequestSHA256: ev.ContentSHA256}
 	_, e := s.transactions.Transact(ctx, cmd, func(r store.TxRepository) error {
+		if e := validateMemberReport(r, ev.MemberID, ev.Kind, ev.TargetType, ev.TargetID, ev.Body); e != nil {
+			return e
+		}
 		run, e := r.Run(ev.RunID)
 		if e != nil {
 			return e
@@ -350,7 +360,15 @@ func (s *Service) RecordHelpBlock(ctx context.Context, ev domain.RunEvent) error
 		}
 		return nil
 	})
-	return e
+	return s.auditRouting(ctx, "runtime", string(ev.TaskID), ev.RunID, e, false)
+}
+
+func validateMemberReport(r store.ReadRepository, sender domain.MemberID, report domain.ReportKind, target domain.TargetType, targetID, body string) error {
+	members, err := store.MemberHandles(r, body)
+	if err != nil {
+		return err
+	}
+	return star.ValidateMemberReport(sender, report, target, targetID, body, members)
 }
 
 type ResolveUnknownRunRequest struct {

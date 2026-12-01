@@ -349,8 +349,25 @@ func (r *repository) CheckFence(f domain.Fence) (err error) {
 	if t.BusinessState.IsTerminal() {
 		return problem(domain.ErrInvalidTransition, "task is terminal")
 	}
-	if t.SpecRevision != f.SpecRevision || t.AppointmentRevisionID != f.AppointmentRevisionID {
+	l := a.Lease
+	if l == nil || f.RunID == "" || f.MemberID == "" || l.RunID != f.RunID || l.MemberID != f.MemberID || l.Epoch != f.LeaseEpoch || l.ServiceGeneration != gen || l.ExpiresAt == nil || !l.ExpiresAt.After(time.Now()) {
+		return problem(domain.ErrLeaseLost, "task lease no longer owned")
+	}
+	run, e := r.Run(f.RunID)
+	if e != nil {
+		return e
+	}
+	if t.SpecRevision != f.SpecRevision {
+		return problem(domain.ErrVersionConflict, "task specification changed")
+	}
+	if run.Purpose == domain.RunPurposeInquire {
+		if e = r.checkInquiryFence(run, f); e != nil {
+			return e
+		}
+	} else if t.AppointmentRevisionID != f.AppointmentRevisionID {
 		return problem(domain.ErrVersionConflict, "task specification or appointment changed")
+	} else if t.OwnerMemberID != f.MemberID {
+		return problem(domain.ErrLeaseLost, "task lease no longer owned")
 	}
 	if f.TaskRevisionID != "" {
 		v, e := r.Revision(f.TaskRevisionID)
@@ -370,9 +387,29 @@ func (r *repository) CheckFence(f domain.Fence) (err error) {
 	if f.InputRefs != nil && !reflect.DeepEqual(t.Inputs, f.InputRefs) {
 		return problem(domain.ErrInputChanged, "fixed inputs changed")
 	}
-	l := a.Lease
-	if l == nil || f.RunID == "" || f.MemberID == "" || l.RunID != f.RunID || l.MemberID != f.MemberID || t.OwnerMemberID != f.MemberID || l.Epoch != f.LeaseEpoch || l.ServiceGeneration != gen || l.ExpiresAt == nil || !l.ExpiresAt.After(time.Now()) {
-		return problem(domain.ErrLeaseLost, "task lease no longer owned")
+	return nil
+}
+
+func (r *repository) checkInquiryFence(run domain.Run, f domain.Fence) error {
+	if run.TaskID != f.TaskID || run.MemberID != f.MemberID || run.LeaseEpoch != f.LeaseEpoch || run.ServiceGeneration != f.ServiceGeneration || run.State.IsTerminal() || run.State == domain.RunUnknown || run.State == domain.RunStopping {
+		return problem(domain.ErrLeaseLost, "inquiry authorization changed")
+	}
+	if run.TaskRevisionID != f.TaskRevisionID || run.SpecRevision != f.SpecRevision || run.AppointmentRevisionID != f.AppointmentRevisionID {
+		return problem(domain.ErrVersionConflict, "inquiry baseline changed")
+	}
+	v, err := r.Revision(run.AppointmentRevisionID)
+	if err != nil {
+		return err
+	}
+	if v.DocType != domain.DocTypeAppointment || v.Structured.Appointment == nil || v.Structured.Appointment.MemberID != run.MemberID || v.Structured.Appointment.RevokedAt != nil {
+		return problem(domain.ErrLeaseLost, "inquiry appointment invalid")
+	}
+	a, err := r.Authority(domain.AuthorityQuery{AppointmentID: domain.AppointmentID(v.DocID), MemberID: run.MemberID})
+	if err != nil {
+		return err
+	}
+	if !a.Member.Enabled || a.Appointment.MemberID != run.MemberID || a.Appointment.RevokedAt != nil {
+		return problem(domain.ErrLeaseLost, "inquiry member or appointment revoked")
 	}
 	return nil
 }

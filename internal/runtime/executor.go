@@ -45,13 +45,16 @@ func (x *RunExecutor) ProbeHarness(ctx context.Context, h domain.Harness, cfg do
 func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain.ProcessHandle, err error) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if x.closed || x.Submitter == nil || x.OnHelpBlock == nil {
+	inquiry := run.Purpose == domain.RunPurposeInquire
+	if x.closed || (!inquiry && x.Submitter == nil) || x.OnHelpBlock == nil {
 		return handle, &LaunchError{Err: &domain.AppError{Code: domain.ErrNotReady}, NotStarted: true}
 	}
 	var task domain.Task
 	var member domain.Member
 	var rev, appointment domain.Revision
 	var binding *domain.ProjectBinding
+	var question string
+	var inquiryRefs *store.ReferenceClosure
 	fence := domain.Fence{TaskID: run.TaskID, RunID: run.ID, MemberID: run.MemberID, TaskRevisionID: run.TaskRevisionID, SpecRevision: run.SpecRevision, AppointmentRevisionID: run.AppointmentRevisionID, LeaseEpoch: run.LeaseEpoch, ServiceGeneration: run.ServiceGeneration}
 	root := ""
 	defer func() {
@@ -68,6 +71,9 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 					current.EndedAt = &now
 					if e = r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &current}); e != nil {
 						return e
+					}
+					if inquiry {
+						return releaseRunLease(r, current)
 					}
 				}
 				if root != "" && current.State.IsTerminal() {
@@ -96,11 +102,28 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 		if e != nil {
 			return e
 		}
+		if inquiry {
+			p, e := r.List(domain.ListQuery{Kind: domain.ListMessages, TaskID: run.TaskID, MessageKind: string(domain.DirectiveInquireWake), MessageRunID: run.ID, Limit: 2})
+			if e != nil {
+				return e
+			}
+			if len(p.Messages) != 1 || p.Messages[0].SenderType != domain.SenderTypeAdmin || p.Messages[0].TargetType != domain.TargetTypeMember || p.Messages[0].TargetID != string(run.MemberID) || p.Messages[0].ChangeID != run.AuthorizationChangeID {
+				return &domain.AppError{Code: domain.ErrIntegrityError, Message: "missing authorized inquiry"}
+			}
+			question = p.Messages[0].Body
+			inquiryRefs = store.NewReferenceClosure()
+			return inquiryRefs.Collect(r, append(append([]domain.FixedRef{}, run.ContextRefs...), p.Messages[0].Refs...))
+		}
 		binding, e = r.ProjectBinding(task.ProjectID)
 		return e
 	})
 	if err != nil {
 		return
+	}
+	if inquiry {
+		if err = inquiryRefs.Verify(ctx, x.Objects); err != nil {
+			return
+		}
 	}
 	if binding != nil {
 		_, err = x.Transactions.Transact(ctx, domain.CommandContext{}, func(r store.TxRepository) error {
@@ -147,7 +170,14 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 	for _, ref := range task.Inputs {
 		refs = append(refs, wireRef{RevisionID: ref.RevisionID, SubmissionID: ref.SubmissionID, ObjectHash: ref.ObjectHash})
 	}
-	protocol := map[string]any{"binding_version": version, "target_submission_id": task.TargetSubmissionID, "schema_version": 1, "run_id": run.ID, "task_id": run.TaskID, "task_revision_id": run.TaskRevisionID, "spec_revision": run.SpecRevision, "appointment_revision_id": run.AppointmentRevisionID, "member_id": run.MemberID, "lease_epoch": run.LeaseEpoch, "service_generation": run.ServiceGeneration, "input_refs": refs, "output": "out/result.json", "report": "out/report.md", "events": "events/000001.json"}
+	protocol := map[string]any{"binding_version": version, "target_submission_id": task.TargetSubmissionID, "schema_version": 1, "run_id": run.ID, "task_id": run.TaskID, "task_revision_id": run.TaskRevisionID, "spec_revision": run.SpecRevision, "appointment_revision_id": run.AppointmentRevisionID, "member_id": run.MemberID, "lease_epoch": run.LeaseEpoch, "service_generation": run.ServiceGeneration, "input_refs": refs, "events": "events/000001.json"}
+	if inquiry {
+		protocol["purpose"] = run.Purpose
+		protocol["question"] = question
+	} else {
+		protocol["output"] = "out/result.json"
+		protocol["report"] = "out/report.md"
+	}
 	raw, e := json.MarshalIndent(protocol, "", "  ")
 	if e != nil {
 		err = e
@@ -165,7 +195,10 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 	if _, err = safeDirs(logDir, x.DataDir); err != nil {
 		return
 	}
-	spec := domain.RunSpec{RunID: run.ID, Purpose: run.Purpose, Fence: fence, CLI: member.CLIConfig, DraftDir: paths.RootDir, LogDir: logDir, Workdir: root, ContextRefs: run.ContextRefs, FileScope: task.FileScope, FilterPolicy: policy}
+	spec := domain.RunSpec{RunID: run.ID, Purpose: run.Purpose, Fence: fence, CLI: member.CLIConfig, DraftDir: paths.RootDir, LogDir: logDir, Workdir: root, ReadOnly: inquiry, ContextRefs: run.ContextRefs, FilterPolicy: policy}
+	if !inquiry {
+		spec.FileScope = task.FileScope
+	}
 	spec.CLI.Harness = member.Harness
 	spec.CLI.Model = member.Model
 	_, err = x.Transactions.Transact(ctx, domain.CommandContext{}, func(r store.TxRepository) error {
@@ -192,6 +225,9 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 		return
 	}
 	prompt := fmt.Sprintf("Read %s and the immutable task and appointment in in/. Follow protocol.json identities exactly. Write a schema_version 1 result.json and report.md in out/. Result must contain outcome, input_refs, report {path,sha256,size,media_type}, artifacts, summary, checks, block_reason, block_evidence_refs and every identity from protocol.json. Report events use numbered JSON files in events/ with kind report/help_block/deliver and target admin. Do not modify in/.\n", filepath.Join(paths.InDir, "protocol.json"))
+	if inquiry {
+		prompt = fmt.Sprintf("Read %s and answer the administrator's question using the immutable task and appointment in in/. Only return numbered schema_version 1 JSON events in events/ with kind report or help_block and target {type: admin, id: admin}. Include the event identities from the protocol, seq, occurred_at, body and refs. Keep task files and workdirs read-only.\n", filepath.Join(paths.InDir, "protocol.json"))
+	}
 	handle, err = adapter.Start(ctx, spec, strings.NewReader(prompt))
 	if err != nil {
 		return
@@ -228,6 +264,9 @@ func (x *RunExecutor) collect(ctx context.Context, spec domain.RunSpec, paths Ru
 	defer ticker.Stop()
 	help := false
 	events := func() error {
+		if help {
+			return nil
+		}
 		var e error
 		next, e = CollectEvents(ctx, spec, paths.EventsDir, next, x.Transactions, func(ev domain.RunEvent) error { help = true; return x.OnHelpBlock(ctx, ev) }, func() error {
 			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -242,13 +281,27 @@ func (x *RunExecutor) collect(ctx context.Context, spec domain.RunSpec, paths Ru
 		case <-ticker.C:
 			if e := events(); e != nil {
 				stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				_, _ = x.Processes.StopTree(stopCtx, handle)
+				stopped, _ := x.Processes.StopTree(stopCtx, handle)
 				cancel()
+				if spec.Purpose == domain.RunPurposeInquire && stopped.ConfirmedStopped {
+					_ = x.finishInquiry(context.WithoutCancel(ctx), spec, stopped.ExitCode, e)
+					<-done
+					_ = x.Processes.Forget(handle)
+					return
+				}
 				_ = collectorAudit(context.WithoutCancel(ctx), x.Transactions, spec, e, true)
 				return
 			}
 		case v := <-done:
 			defer x.Processes.Forget(handle)
+			if spec.Purpose == domain.RunPurposeInquire && v.out.Stop.ConfirmedStopped {
+				var eventErr error
+				if ctx.Err() == nil {
+					eventErr = events()
+				}
+				_ = x.finishInquiry(context.WithoutCancel(ctx), spec, v.out.ExitCode, errors.Join(v.err, eventErr))
+				return
+			}
 			if ctx.Err() != nil || v.err != nil {
 				_ = collectorAudit(context.WithoutCancel(ctx), x.Transactions, spec, errors.Join(ctx.Err(), v.err), true)
 				return
@@ -275,6 +328,45 @@ func (x *RunExecutor) collect(ctx context.Context, spec domain.RunSpec, paths Ru
 		}
 	}
 }
+
+func (x *RunExecutor) finishInquiry(ctx context.Context, spec domain.RunSpec, exitCode *int, cause error) error {
+	_, err := x.Transactions.Transact(ctx, domain.CommandContext{}, func(r store.TxRepository) error {
+		run, err := r.Run(spec.RunID)
+		if err != nil || run.State.IsTerminal() || run.State == domain.RunUnknown {
+			return err
+		}
+		prior := run.State
+		now := time.Now().UTC()
+		run.State, run.EndedAt, run.ExitCode = domain.RunExited, &now, exitCode
+		var app *domain.AppError
+		if errors.As(cause, &app) {
+			run.LastErrorCode = app.Code
+		}
+		if err = r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &run, ExpectedRunState: prior}); err != nil {
+			return err
+		}
+		if err = releaseRunLease(r, run); err != nil {
+			return err
+		}
+		return auditRun(r, run, "run_exited")
+	})
+	return err
+}
+
+func releaseRunLease(r store.TxRepository, run domain.Run) error {
+	if run.TaskID == "" {
+		return nil
+	}
+	a, err := r.Authority(domain.AuthorityQuery{TaskID: run.TaskID})
+	if err != nil || a.Lease == nil || a.Lease.RunID != run.ID || a.Lease.Epoch != run.LeaseEpoch || a.Lease.ServiceGeneration != run.ServiceGeneration {
+		return err
+	}
+	l := *a.Lease
+	l.Epoch++
+	l.RunID, l.MemberID, l.ExpiresAt = "", "", nil
+	return r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateLease, Lease: &l})
+}
+
 func (x *RunExecutor) StopRun(ctx context.Context, id domain.RunID) error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -310,21 +402,8 @@ func (x *RunExecutor) StopRun(ctx context.Context, id domain.RunID) error {
 			return e
 		}
 		if stopped.ConfirmedStopped {
-			if v.TaskID != "" {
-				a, e := r.Authority(domain.AuthorityQuery{TaskID: v.TaskID})
-				if e != nil {
-					return e
-				}
-				if a.Lease != nil && a.Lease.RunID == id {
-					l := *a.Lease
-					l.Epoch++
-					l.RunID = ""
-					l.MemberID = ""
-					l.ExpiresAt = nil
-					if e = r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateLease, Lease: &l}); e != nil {
-						return e
-					}
-				}
+			if e = releaseRunLease(r, v); e != nil {
+				return e
 			}
 			if root := v.FilterPolicy.RootIdentity.Path; root != "" {
 				if e = (WorkdirLockManager{}).ReleaseWorkdirLock(ctx, r, root, id, v.LeaseEpoch, v.ServiceGeneration); e != nil {

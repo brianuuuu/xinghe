@@ -103,9 +103,25 @@ type CommitResult struct {
 	RevisionIDs  []RevisionID
 	SubmissionID SubmissionID
 	OutboxSeq    int64
+	MessageID    MessageID       `json:",omitempty"`
+	Summary      *InquirySummary `json:",omitempty"`
 	// Persist stop diagnostics with the idempotent command response.
 	StopRunIDs    []RunID
 	RunStopStatus string
+}
+
+type InquirySummary struct {
+	BusinessState        BusinessState
+	RevisionID           RevisionID
+	CurrentRevision      int64
+	SpecRevision         int64
+	ActiveSubmissionID   SubmissionID
+	ClarificationPending bool
+	BlockReason          string
+	LatestRunID          RunID
+	LatestRunState       RunState
+	LatestProgress       *Message
+	Text                 string
 }
 type CheckResult struct{ Name, Status, Evidence string }
 type ArtifactRef struct {
@@ -416,6 +432,8 @@ type ListQuery struct {
 	RunState      RunState
 	View          string
 	MessageKind   string
+	MessageRunID  RunID
+	Latest        bool
 	ParentTaskID  TaskID
 	EntityID      string
 	Archived      *bool

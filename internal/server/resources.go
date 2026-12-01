@@ -350,6 +350,11 @@ func (s *Server) commitResponse(w http.ResponseWriter, r *http.Request, status i
 	if strings.HasPrefix(r.URL.Path, "/api/v1/members") {
 		data["member_id"] = result.EntityID
 	}
+	if result.Summary != nil {
+		data["revision_id"] = result.Summary.RevisionID
+		data["current_revision"] = result.Summary.CurrentRevision
+		data["spec_revision"] = result.Summary.SpecRevision
+	}
 	if e == nil && len(result.RevisionIDs) > 0 {
 		v, err := s.cfg.Flow.ReadRevision(r.Context(), result.RevisionIDs[len(result.RevisionIDs)-1])
 		if err != nil {
