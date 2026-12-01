@@ -61,16 +61,17 @@ func run() error {
 	}
 	background, cancelBackground := context.WithCancel(context.Background())
 	defer func() { cancelBackground(); components.close() }()
-	components.start(background)
 	credential := server.RandomCredential()
 	credentialPath := filepath.Join(*dataDir, "bootstrap.credential")
 	if err = writeCredential(credentialPath, credential); err != nil {
 		return err
 	}
 	log.Printf("bootstrap credential file: %s", credentialPath)
+	components.executor.ContextForbiddenValues = []string{credential}
 	cfg := server.Config{Hosts: []string{*addr, "127.0.0.1:5173"}, Origins: []string{"http://" + *addr, "http://127.0.0.1:5173"}, Sessions: boot.DB, Backups: backups, Flow: components.flow, Processes: components.processes, Executor: components.executor, Transactions: boot.DB, Outbox: boot.DB, Objects: objects, Exports: components.exports, DataDir: *dataDir, Probe: boot.Probe, BootstrapCredential: credential}
 	components.server = server.New(cfg)
 	srv := components.server
+	components.start(background)
 	components.startSSE(background)
 	credential = ""
 

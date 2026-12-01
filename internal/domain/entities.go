@@ -193,10 +193,15 @@ type RuntimeAudit struct {
 	CreatedAt   time.Time
 }
 type RuntimeAuditDetails struct {
-	Probe         *CLICapabilities
-	Code          ErrorCode `json:"code,omitempty"`
-	Message       string
-	Evidence      []FixedRef
-	Process       *ProcessHandle
-	RepairAttempt int
+	Probe                   *CLICapabilities
+	Code                    ErrorCode `json:"code,omitempty"`
+	Message                 string
+	Evidence                []FixedRef
+	Process                 *ProcessHandle
+	RepairAttempt           int
+	ContextManifestHash     string `json:"context_manifest_hash,omitempty"`
+	TokenEstimate           int    `json:"token_estimate,omitempty"`
+	TokenBudget             int    `json:"token_budget,omitempty"`
+	TrimmedHistoryCount     int    `json:"trimmed_history_count,omitempty"`
+	ExcludedForeignMessages int    `json:"excluded_foreign_messages,omitempty"`
 }

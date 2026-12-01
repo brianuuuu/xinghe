@@ -140,3 +140,27 @@ func (db *DB) RevokeAdminSessionCommand(ctx context.Context, id domain.SessionID
 	})
 	return
 }
+
+// AdminCredentialHashes supplies digests for runtime credential detection only.
+func (r *readRepository) AdminCredentialHashes() ([]string, error) {
+	if !r.active {
+		return nil, problem(domain.ErrInvalidRequest, "repository expired")
+	}
+	rows, err := r.q.QueryContext(r.ctx, "SELECT token_hash,coalesce(csrf_hash,'') FROM admin_sessions")
+	if err != nil {
+		return nil, readError(err)
+	}
+	defer rows.Close()
+	var hashes []string
+	for rows.Next() {
+		var token, csrf string
+		if err := rows.Scan(&token, &csrf); err != nil {
+			return nil, readError(err)
+		}
+		hashes = append(hashes, token, csrf)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, readError(err)
+	}
+	return hashes, nil
+}

@@ -15,6 +15,7 @@ type TxStore interface {
 	Transact(context.Context, domain.CommandContext, func(TxRepository) error) (domain.CommitResult, error)
 }
 type ReadRepository interface {
+	AdminCredentialHashes() ([]string, error)
 	SubmissionByRun(domain.RunID) (*domain.Submission, error)
 	WorkdirLock(string) (*domain.WorkdirLock, error)
 	RunEvent(domain.RunID, int64) (*domain.RunEvent, error)

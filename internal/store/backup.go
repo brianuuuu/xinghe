@@ -359,7 +359,7 @@ func backupClosure(ctx context.Context, db *sql.DB, objectDir string) ([]BackupF
 			for key, value := range x {
 				k := strings.ReplaceAll(strings.ToLower(key), "_", "")
 				switch k {
-				case "sha256", "objecthash", "basesnapshothash", "resultsnapshothash", "patchobjecthash":
+				case "sha256", "objecthash", "basesnapshothash", "resultsnapshothash", "patchobjecthash", "contextmanifesthash":
 					if value == nil {
 						continue
 					}

@@ -21,7 +21,7 @@ func runInquiryHelper() {
 		panic("CLI did not receive read-only mode")
 	}
 	prompt, err := io.ReadAll(os.Stdin)
-	if err != nil || !strings.Contains(string(prompt), "report or help_block") {
+	if err != nil || !strings.Contains(string(prompt), "instructions.md") || !strings.Contains(string(prompt), "context_manifest.json") {
 		panic("missing inquiry prompt")
 	}
 	raw, err := os.ReadFile(filepath.Join("in", "protocol.json"))
@@ -29,8 +29,12 @@ func runInquiryHelper() {
 		panic(err)
 	}
 	var protocol map[string]any
-	if err := json.Unmarshal(raw, &protocol); err != nil || protocol["question"] != "Report the status" || protocol["output"] != nil || protocol["report"] != nil {
+	if err := json.Unmarshal(raw, &protocol); err != nil || protocol["question_file"] != "question.md" || protocol["question"] != nil || protocol["output"] != nil || protocol["report"] != nil {
 		panic(fmt.Sprint("wrong protocol ", string(raw)))
+	}
+	question, err := os.ReadFile(filepath.Join("in", "question.md"))
+	if err != nil || !strings.Contains(string(question), "Report the status") {
+		panic("missing isolated question")
 	}
 	event := map[string]any{"seq": 1, "kind": "report", "target": map[string]string{"type": "admin", "id": "admin"}, "body": "progress @admin", "occurred_at": "2026-11-29T03:00:00Z", "refs": []any{}}
 	for _, key := range []string{"schema_version", "run_id", "task_id", "member_id", "lease_epoch", "service_generation"} {
@@ -94,6 +98,7 @@ func TestInquiryExecutorCollectsEventsAndReleasesLease(t *testing.T) {
 	objects, err := store.NewObjectStore(b.DB.DataDir())
 	schedulerMust(t, err)
 	executor := NewRunExecutor(b.DB, objects, NewProcessManager(), b.DB.DataDir())
+	executor.ContextBuilder = contextBuilderFunc(fixtureInquiryPack)
 	defer executor.Close()
 	executor.OnHelpBlock = func(context.Context, domain.RunEvent) error { return fmt.Errorf("unexpected help block") }
 	submissions := 0

@@ -36,6 +36,7 @@ func assemble(boot *store.BootstrapResult, objects store.ObjectStore, dir string
 	executor := runtime.NewRunExecutor(boot.DB, objects, pm, dir)
 	flow := docflow.NewService(boot.DB, objects, docflow.WithDataDir(dir), docflow.WithRunStopper(executor))
 	executor.Submitter = flow
+	executor.ContextBuilder = flow
 	executor.OnHelpBlock = flow.RecordHelpBlock
 	return &application{flow: flow, executor: executor, processes: pm, exports: exports, exporter: exporter, scheduler: runtime.NewWakeupScheduler(boot.DB, boot.DB, executor, boot.ServiceGeneration)}, nil
 }

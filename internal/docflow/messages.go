@@ -277,6 +277,7 @@ func authorizeInquiryRun(r store.TxRepository, a domain.AuthoritySnapshot, req I
 		return domain.Run{}, err
 	}
 	refs := append([]domain.FixedRef{{RevisionID: t.CurrentRevisionID}, {RevisionID: appointment}}, t.Inputs...)
+	refs = append(refs, req.Refs...)
 	if t.TargetSubmissionID != "" {
 		refs = append(refs, domain.FixedRef{SubmissionID: t.TargetSubmissionID})
 	}

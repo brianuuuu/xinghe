@@ -38,13 +38,21 @@ func cleanEnvironment() []string {
 	var env []string
 	for _, v := range os.Environ() {
 		key, _, _ := strings.Cut(v, "=")
-		key = strings.ToUpper(key)
-		if strings.HasPrefix(key, "XINGHE_ADMIN_") || strings.HasPrefix(key, "XINGHE_SESSION_") || strings.HasPrefix(key, "XINGHE_BOOTSTRAP_") || strings.HasPrefix(key, "XINGHE_CSRF_") || strings.Contains(key, "XINGHE_SECRET") || strings.Contains(key, "XINGHE_TOKEN") {
+		if adminEnvironment(strings.ToUpper(key)) {
 			continue
 		}
 		env = append(env, v)
 	}
 	return env
+}
+
+func adminEnvironment(key string) bool {
+	for _, name := range []string{"XINGHE_ADMIN", "XINGHE_SESSION", "XINGHE_BOOTSTRAP", "XINGHE_CSRF", "BOOTSTRAP_CREDENTIAL"} {
+		if key == name || strings.HasPrefix(key, name+"_") {
+			return true
+		}
+	}
+	return strings.Contains(key, "XINGHE_SECRET") || strings.Contains(key, "XINGHE_TOKEN")
 }
 
 // StartNative accepts an already resolved entry and argv, never a shell command.

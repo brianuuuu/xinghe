@@ -30,6 +30,7 @@ func setupP16(t *testing.T) *fixture {
 	f.s.cfg.Exports = exports
 	f.s.cfg.DataDir = f.dir
 	f.s.cfg.Executor = runtime.NewRunExecutor(f.b.DB, objects, runtime.NewProcessManager(), f.dir)
+	f.s.cfg.Executor.ContextBuilder = f.s.cfg.Flow
 	f.login(t)
 	return f
 }

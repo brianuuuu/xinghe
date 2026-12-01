@@ -198,17 +198,18 @@ type CLICapabilities struct {
 	SupportsStdin    bool
 }
 type RunSpec struct {
-	LogDir       string
-	RunID        RunID
-	Purpose      RunPurpose
-	Fence        Fence
-	CLI          CLIConfig
-	DraftDir     string
-	Workdir      string
-	ReadOnly     bool
-	ContextRefs  []FixedRef
-	FileScope    []string
-	FilterPolicy FilterPolicy
+	LogDir                 string
+	RunID                  RunID
+	Purpose                RunPurpose
+	Fence                  Fence
+	CLI                    CLIConfig
+	DraftDir               string
+	Workdir                string
+	ReadOnly               bool
+	ContextRefs            []FixedRef
+	FileScope              []string
+	FilterPolicy           FilterPolicy
+	ContextForbiddenValues []string `json:"-"`
 }
 
 // CreationTime and JobID prevent PID-reuse from identifying the wrong process.
