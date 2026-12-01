@@ -198,7 +198,13 @@ func (r *repository) ApplyBusiness(m domain.BusinessMutation) (err error) {
 		if d.Version != version+1 {
 			return problem(domain.ErrVersionConflict, "draft version must advance by one")
 		}
-		return r.save(taskDraftRecord(d), true)
+		if err = r.save(taskDraftRecord(d), true); err != nil {
+			return err
+		}
+		if version == 0 {
+			r.result.DraftIDs = append(r.result.DraftIDs, d.ID)
+		}
+		return nil
 	case domain.BusinessMutateMember:
 		var old domain.Member
 		e := r.load(memberRecord(&old), m.Member.ID)

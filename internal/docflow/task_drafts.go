@@ -2,9 +2,10 @@ package docflow
 
 import (
 	"context"
+	"time"
+
 	"github.com/brianuuuu/xinghe/internal/domain"
 	"github.com/brianuuuu/xinghe/internal/store"
-	"time"
 )
 
 type PublishTaskDraftRequest struct {
@@ -44,11 +45,14 @@ func (s *Service) PublishTaskDraft(ctx context.Context, cmd domain.CommandContex
 		if draft.Status != domain.TaskDraftStatusEditing || draft.TaskID != req.TaskID || draft.BaseRevisionID != d.Task.CurrentRevisionID {
 			return &domain.AppError{Code: domain.ErrVersionConflict}
 		}
-		applySpec(&d, &TaskSpecPatch{Title: &draft.Draft.Task.Title, Goal: &draft.Draft.Goal, AssignmentReason: &draft.Draft.AssignmentReason, AcceptanceCriteria: &draft.Draft.AcceptanceCriteria, FileScope: &draft.Draft.Task.FileScope, Inputs: &draft.Draft.Task.Inputs, DependsOn: &draft.Draft.Task.DependsOn})
+		applySpec(&d, &TaskSpecPatch{Title: &draft.Draft.Task.Title, Goal: &draft.Draft.Goal, AssignmentReason: &draft.Draft.AssignmentReason, AcceptanceCriteria: &draft.Draft.AcceptanceCriteria, FileScope: &draft.Draft.Task.FileScope, Inputs: &draft.Draft.Task.Inputs, DependsOn: &draft.Draft.Task.DependsOn, Presentation: &draft.Draft.Presentation})
 		if e = validateActionSpec(r, d); e != nil {
 			return e
 		}
 		now := time.Now().UTC()
+		if e = staleDrafts(r, map[domain.TaskID]bool{d.Task.ID: true}, nil, now); e != nil {
+			return e
+		}
 		d.Task.SpecRevision++
 		d.Task.ActiveSubmissionID = ""
 		d.Task.BusinessState = domain.BusinessPublished

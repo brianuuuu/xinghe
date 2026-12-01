@@ -1,11 +1,25 @@
 package domain
 
-import "strings"
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+)
 
 // Documents include the versioned prose; projection tables retain only metadata.
 type ProjectDocument = Project
 type ProjectDocDocument = ProjectDoc
 type RoleDocument = Role
+
+// TaskPresentation stores display metadata without rounding JSON numbers or
+// changing the spelling of extension keys.
+type TaskPresentation map[string]any
+
+func (p *TaskPresentation) UnmarshalJSON(raw []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	return decoder.Decode((*map[string]any)(p))
+}
 
 type BindingDeleteApproval struct {
 	Operation string

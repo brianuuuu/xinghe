@@ -1,13 +1,16 @@
 package server
 
 import (
+	"net/http"
+
+	"github.com/brianuuuu/xinghe/internal/docflow"
 	"github.com/brianuuuu/xinghe/internal/domain"
 	"github.com/brianuuuu/xinghe/internal/store"
-	"net/http"
 )
 
 func (s *Server) taskDetail(w http.ResponseWriter, r *http.Request, id domain.TaskID) {
 	data := map[string]any{}
+	var readiness docflow.TaskReadiness
 	e := s.view(r, func(repo store.ReadRepository) error {
 		t, e := repo.Task(id)
 		if e != nil {
@@ -59,32 +62,18 @@ func (s *Server) taskDetail(w http.ResponseWriter, r *http.Request, id domain.Ta
 			}
 			data["active_submission"] = wire(v)
 		}
-		reasons := []string{}
-		if t.BusinessState.IsTerminal() {
-			reasons = append(reasons, "terminal")
-		}
-		if t.ClarificationPending || t.BlockReason != "" {
-			reasons = append(reasons, "blocked")
-		}
-		if active != nil {
-			reasons = append(reasons, "active_run")
-		}
-		for _, dep := range t.DependsOn {
-			d, e := repo.Task(dep)
-			if e != nil {
-				return e
-			}
-			ready := d.BusinessState == domain.BusinessAccepted
-			if t.Kind == domain.TaskKindReview {
-				ready = ready || d.BusinessState == domain.BusinessSubmitted || d.BusinessState == domain.BusinessReviewing || d.BusinessState == domain.BusinessAwaitingAcceptance
-			}
-			if !ready {
-				reasons = append(reasons, "dependency_pending")
-				break
-			}
-		}
-		data["readiness"] = map[string]any{"ready": len(reasons) == 0, "reasons": reasons}
-		return nil
+		readiness, e = docflow.EvaluateTaskReadiness(repo, t)
+		return e
 	})
+	if e == nil {
+		data["readiness"] = taskReadinessDTO(s.cfg.Flow.VerifyReadinessInputs(r.Context(), readiness))
+	}
 	s.respond(w, r, 200, data, e)
+}
+
+func taskReadinessDTO(ready docflow.TaskReadiness) map[string]any {
+	return map[string]any{
+		"ready": ready.Assignable, "assignable": ready.Assignable, "summarizable": ready.Summarizable,
+		"acceptable": ready.Acceptable, "reasons": ready.Reasons,
+	}
 }

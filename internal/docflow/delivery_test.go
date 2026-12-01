@@ -21,6 +21,9 @@ func deliveryFixture(t *testing.T, workdir bool) (*Service, *store.DB, domain.Ca
 	}
 	m, a := assignedMember(t, s)
 	req := request()
+	if workdir {
+		req.Document.Task.FileScope = []string{"src/**"}
+	}
 	req.Assign = true
 	req.Assignment = AssignTaskRequest{MemberID: m.ID, AppointmentRevisionID: a}
 	_, e := s.PublishManualTask(ctx, cmd("publish"), req)

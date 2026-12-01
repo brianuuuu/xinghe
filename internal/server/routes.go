@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -26,28 +25,30 @@ func decode(w http.ResponseWriter, r *http.Request, v any) error {
 }
 
 type fields struct {
-	Title              *string              `json:"title,omitempty"`
-	Goal               *string              `json:"goal,omitempty"`
-	AcceptanceCriteria *[]string            `json:"acceptance_criteria,omitempty"`
-	Kind               *domain.TaskKind     `json:"kind,omitempty"`
-	ParentTaskID       *domain.TaskID       `json:"parent_task_id,omitempty"`
-	AssignmentReason   *string              `json:"assignment_reason,omitempty"`
-	FileScope          *[]string            `json:"file_scope,omitempty"`
-	DependsOn          *[]domain.TaskID     `json:"depends_on,omitempty"`
-	Inputs             *[]fixedRefFields    `json:"inputs,omitempty"`
-	TargetSubmissionID *domain.SubmissionID `json:"target_submission_id,omitempty"`
+	Title              *string                  `json:"title,omitempty"`
+	Goal               *string                  `json:"goal,omitempty"`
+	AcceptanceCriteria *[]string                `json:"acceptance_criteria,omitempty"`
+	Kind               *domain.TaskKind         `json:"kind,omitempty"`
+	ParentTaskID       *domain.TaskID           `json:"parent_task_id,omitempty"`
+	AssignmentReason   *string                  `json:"assignment_reason,omitempty"`
+	FileScope          *[]string                `json:"file_scope,omitempty"`
+	DependsOn          *[]domain.TaskID         `json:"depends_on,omitempty"`
+	Inputs             *[]fixedRefFields        `json:"inputs,omitempty"`
+	TargetSubmissionID *domain.SubmissionID     `json:"target_submission_id,omitempty"`
+	Presentation       *domain.TaskPresentation `json:"presentation,omitempty"`
 }
 type writeRequest struct {
 	TaskID          domain.TaskID     `json:"task_id,omitempty"`
 	ParentTaskID    domain.TaskID     `json:"parent_task_id,omitempty"`
 	BaseRevisionID  domain.RevisionID `json:"base_revision_id,omitempty"`
-	ProjectID       domain.ProjectID  `json:"project_id,omitempty"`
+	ProjectID       *domain.ProjectID `json:"project_id,omitempty"`
 	ExpectedVersion *int64            `json:"expected_version,omitempty"`
 	Partial         fields            `json:"partial_fields,omitempty"`
 	Patch           fields            `json:"patch,omitempty"`
 	Spec            fields            `json:"spec,omitempty"`
 	RawMarkdown     *string           `json:"raw_markdown,omitempty"`
 	Assign          bool              `json:"assign,omitempty"`
+	AcceptanceNode  bool              `json:"acceptance_node,omitempty"`
 	Assignment      assignmentFields  `json:"assignment,omitempty"`
 }
 
@@ -86,12 +87,16 @@ func apply(d *domain.TaskDocument, f fields) {
 	if f.Kind != nil {
 		d.Task.Kind = *f.Kind
 	}
+	if f.Presentation != nil {
+		d.Presentation = *f.Presentation
+	}
 }
 func draftDTO(d domain.TaskDraft) any {
 	spec := wire(d.Draft.Task).(map[string]any)
 	spec["goal"] = d.Draft.Goal
 	spec["acceptance_criteria"] = d.Draft.AcceptanceCriteria
 	spec["assignment_reason"] = d.Draft.AssignmentReason
+	spec["presentation"] = d.Draft.Presentation
 	return map[string]any{"draft_id": d.ID, "task_id": d.TaskID, "base_revision_id": d.BaseRevisionID, "project_id": d.ProjectID, "version": d.Version, "status": d.Status, "raw_markdown": d.RawMarkdown, "draft_json": spec}
 }
 func taskDTO(t domain.Task) any {
@@ -194,17 +199,14 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, a store.AdminSess
 		done(0, nil, e)
 		return
 	}
-	// Typed canonical JSON removes whitespace and key-order differences; identities
-	// and method/path are included while credentials and CSRF are never included.
-	canonical, _ := json.Marshal(b)
-	canonicalPath := "/api/v1/" + parts[0]
-	for _, part := range parts[1:] {
-		canonicalPath += "/" + url.PathEscape(part)
+	cmd := command(r, a, b)
+	var project domain.ProjectID
+	if b.ProjectID != nil {
+		project = *b.ProjectID
 	}
-	cmd := domain.CommandContext{PrincipalID: a.PrincipalID, Permissions: domain.PermissionSnapshot{PrincipalID: a.PrincipalID, SessionID: a.ID, IsAdmin: true, ServiceGeneration: a.ServiceGeneration, ExpiresAt: a.ExpiresAt}, IdempotencyKey: r.Header.Get("Idempotency-Key"), RequestSHA256: digest(r.Method + "\n" + canonicalPath + "\n" + string(canonical))}
 	if path == "drafts" && r.Method == "POST" {
 		did := domain.TaskDraftID("D-" + digest(string(a.PrincipalID)+"\n"+cmd.IdempotencyKey))
-		d := domain.TaskDraft{ID: did, ProjectID: b.ProjectID, TaskID: b.TaskID, ParentTaskID: b.ParentTaskID, BaseRevisionID: b.BaseRevisionID, Version: 1}
+		d := domain.TaskDraft{ID: did, ProjectID: project, TaskID: b.TaskID, ParentTaskID: b.ParentTaskID, BaseRevisionID: b.BaseRevisionID, Version: 1}
 		if d.ProjectID == "" {
 			d.ProjectID = "P-inbox"
 		}
@@ -234,19 +236,29 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, a store.AdminSess
 			return
 		}
 		if r.Method == "PATCH" && len(parts) == 2 {
+			if b.Patch.ParentTaskID != nil && *b.Patch.ParentTaskID != d.ParentTaskID {
+				done(0, nil, failure(domain.ErrInvalidRequest))
+				return
+			}
 			d.Version = v + 1
 			apply(&d.Draft, b.Patch)
 			if b.RawMarkdown != nil {
 				d.RawMarkdown = *b.RawMarkdown
 			}
-			_, e = s.cfg.Flow.SaveTaskDraft(r.Context(), cmd, d)
+			if b.ProjectID != nil {
+				d.ProjectID = project
+				_, e = s.cfg.Flow.MoveTaskDraft(r.Context(), cmd, d)
+			} else {
+				_, e = s.cfg.Flow.SaveTaskDraft(r.Context(), cmd, d)
+			}
 			done(200, map[string]any{"draft_id": id, "version": v + 1}, e)
 			return
 		}
 		if r.Method == "POST" && len(parts) == 3 {
 			d.Draft.Task.ProjectID = d.ProjectID
+			d.Draft.Task.ParentTaskID = d.ParentTaskID
 			apply(&d.Draft, b.Spec)
-			result, e := s.cfg.Flow.PublishManualTask(r.Context(), cmd, docflow.PublishManualTaskRequest{Assign: b.Assign, Assignment: b.Assignment.domain(), Document: d.Draft, RawMarkdown: d.RawMarkdown, DraftID: d.ID, DraftVersion: v})
+			result, e := s.cfg.Flow.PublishManualTask(r.Context(), cmd, docflow.PublishManualTaskRequest{Assign: b.Assign, AcceptanceNode: b.AcceptanceNode, Assignment: b.Assignment.domain(), Document: d.Draft, RawMarkdown: d.RawMarkdown, DraftID: d.ID, DraftVersion: v})
 			s.published(w, r, result, e)
 			return
 		}
@@ -254,7 +266,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, a store.AdminSess
 	if path == "tasks" && r.Method == "POST" {
 		d := domain.TaskDocument{}
 		apply(&d, b.Spec)
-		d.Task.ProjectID = b.ProjectID
+		d.Task.ProjectID = project
 		if d.Task.ProjectID == "" {
 			d.Task.ProjectID = "P-inbox"
 		}
@@ -262,7 +274,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, a store.AdminSess
 		if b.RawMarkdown != nil {
 			raw = *b.RawMarkdown
 		}
-		result, e := s.cfg.Flow.PublishManualTask(r.Context(), cmd, docflow.PublishManualTaskRequest{Assign: b.Assign, Assignment: b.Assignment.domain(), Document: d, RawMarkdown: raw})
+		result, e := s.cfg.Flow.PublishManualTask(r.Context(), cmd, docflow.PublishManualTaskRequest{Assign: b.Assign, AcceptanceNode: b.AcceptanceNode, Assignment: b.Assignment.domain(), Document: d, RawMarkdown: raw})
 		s.published(w, r, result, e)
 		return
 	}
@@ -273,10 +285,17 @@ func (s *Server) published(w http.ResponseWriter, r *http.Request, result domain
 		s.respond(w, r, 0, nil, e)
 		return
 	}
-	if len(result.RevisionIDs) == 0 {
-		s.respond(w, r, 0, nil, failure(domain.ErrIntegrityError))
-		return
-	}
-	v, e := s.cfg.Flow.ReadRevision(r.Context(), result.RevisionIDs[len(result.RevisionIDs)-1])
+	v, e := s.commitRevision(r, result, result.EntityID)
 	s.respond(w, r, 201, map[string]any{"run_id": result.RunID, "task_id": v.DocID, "revision_id": v.ID, "change_id": result.ChangeID, "current_revision": v.RevNum, "spec_revision": v.SpecRevision}, e)
+}
+
+// Select the command's root revision even when it also wrote child revisions.
+func (s *Server) commitRevision(r *http.Request, result domain.CommitResult, entity string) (domain.Revision, error) {
+	for i := len(result.RevisionIDs) - 1; i >= 0; i-- {
+		v, err := s.cfg.Flow.ReadRevision(r.Context(), result.RevisionIDs[i])
+		if err != nil || entity == "" || v.DocID == entity {
+			return v, err
+		}
+	}
+	return domain.Revision{}, failure(domain.ErrIntegrityError)
 }

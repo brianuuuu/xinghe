@@ -1,6 +1,7 @@
 package docflow
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -48,6 +49,7 @@ type Frontmatter struct {
 	Inputs                []domain.FixedRef    `yaml:"inputs"`
 	TargetSubmissionID    domain.SubmissionID  `yaml:"target_submission_id"`
 	ActiveSubmissionID    domain.SubmissionID  `yaml:"active_submission_id"`
+	Presentation          map[string]any       `yaml:"presentation"`
 }
 
 // ParseFrontmatter recognizes only a delimiter at column zero. Indented YAML
@@ -190,6 +192,17 @@ func RenderRevision(v domain.Revision) (string, error) {
 		put("inputs", t.Inputs)
 		put("target_submission_id", t.TargetSubmissionID)
 		put("active_submission_id", t.ActiveSubmissionID)
+		if d.Presentation != nil {
+			raw, err := json.Marshal(d.Presentation)
+			if err != nil {
+				return "", err
+			}
+			var metadata yaml.Node
+			if err = yaml.Unmarshal(raw, &metadata); err != nil {
+				return "", err
+			}
+			put("presentation", metadata.Content[0])
+		}
 		prose := t.Title + d.Goal + d.AssignmentReason + strings.Join(d.AcceptanceCriteria, "") + d.Summary
 		if strings.Contains(prose, "<!-- xinghe:section:") {
 			return "", invalid("reserved controlled section marker in content")
@@ -217,11 +230,7 @@ func RenderRevision(v domain.Revision) (string, error) {
 	return fmt.Sprintf("---\n%s---\n%s", b.String(), body), nil
 }
 func renderTask(d domain.TaskDocument) (string, error) {
-	kind := domain.DocTypeTask
-	if d.Task.Kind == domain.TaskKindReview {
-		kind = domain.DocTypeReviewTask
-	}
-	return RenderRevision(domain.Revision{DocType: kind, RevNum: d.Task.CurrentRevision, Structured: domain.RevisionContent{Task: &d}})
+	return RenderRevision(domain.Revision{DocType: taskDocType(d.Task), RevNum: d.Task.CurrentRevision, Structured: domain.RevisionContent{Task: &d}})
 }
 
 // Quoted strings make exact trailing newlines independent of YAML block

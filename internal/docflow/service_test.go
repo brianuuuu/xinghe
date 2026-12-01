@@ -52,7 +52,7 @@ func cmd(key string) domain.CommandContext {
 	return domain.CommandContext{PrincipalID: "admin", IdempotencyKey: key, RequestSHA256: hash(key)}
 }
 func request() PublishManualTaskRequest {
-	return PublishManualTaskRequest{Document: domain.TaskDocument{Task: domain.Task{ProjectID: "P-inbox", Title: "手动任务", Kind: domain.TaskKindExecution, FileScope: []string{"src/**"}, Inputs: []domain.FixedRef{{RevisionID: "REV-SEED-PROJECT-INBOX-1"}}}, Goal: "实现最小闭环", AcceptanceCriteria: []string{"原字节一致", "事务原子提交"}}, RawMarkdown: "# 手动任务\r\n\r\n完整原稿：目标与验收。\n"}
+	return PublishManualTaskRequest{Document: domain.TaskDocument{Task: domain.Task{ProjectID: "P-inbox", Title: "手动任务", Kind: domain.TaskKindExecution, Inputs: []domain.FixedRef{{RevisionID: "REV-SEED-PROJECT-INBOX-1"}}}, Goal: "实现最小闭环", AcceptanceCriteria: []string{"原字节一致", "事务原子提交"}}, RawMarkdown: "# 手动任务\r\n\r\n完整原稿：目标与验收。\n"}
 }
 func taskCount(t *testing.T, db *store.DB) int {
 	t.Helper()
@@ -255,6 +255,9 @@ func TestPublicationValidationAndGeneratedOriginal(t *testing.T) {
 	}
 	req := request()
 	req.RawMarkdown = ""
+	_, err := s.PutProjectBinding(ctx, cmd("generated-binding"), PutProjectBindingRequest{ProjectID: "P-inbox", LocalWorkdir: t.TempDir()})
+	require(t, err)
+	req.Document.Task.FileScope = []string{"src/**"}
 	res, err := s.PublishManualTask(ctx, cmd("generated"), req)
 	require(t, err)
 	rev, err := s.ReadRevision(ctx, res.RevisionIDs[0])

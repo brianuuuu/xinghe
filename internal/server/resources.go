@@ -346,6 +346,10 @@ func (s *Server) resourceRoute(w http.ResponseWriter, r *http.Request, a store.A
 	return true
 }
 func (s *Server) commitResponse(w http.ResponseWriter, r *http.Request, status int, result domain.CommitResult, e error) {
+	s.commitResponseFor(w, r, status, result, e, "")
+}
+
+func (s *Server) commitResponseFor(w http.ResponseWriter, r *http.Request, status int, result domain.CommitResult, e error, entity string) {
 	data := wire(result).(map[string]any)
 	if strings.HasPrefix(r.URL.Path, "/api/v1/members") {
 		data["member_id"] = result.EntityID
@@ -356,7 +360,7 @@ func (s *Server) commitResponse(w http.ResponseWriter, r *http.Request, status i
 		data["spec_revision"] = result.Summary.SpecRevision
 	}
 	if e == nil && len(result.RevisionIDs) > 0 {
-		v, err := s.cfg.Flow.ReadRevision(r.Context(), result.RevisionIDs[len(result.RevisionIDs)-1])
+		v, err := s.commitRevision(r, result, entity)
 		if err != nil {
 			e = err
 		} else {

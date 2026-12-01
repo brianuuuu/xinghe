@@ -2,11 +2,12 @@ package docflow
 
 import (
 	"context"
-	"github.com/brianuuuu/xinghe/internal/domain"
-	"github.com/brianuuuu/xinghe/internal/store"
 	"reflect"
 	"strings"
 	"time"
+
+	"github.com/brianuuuu/xinghe/internal/domain"
+	"github.com/brianuuuu/xinghe/internal/store"
 )
 
 type RunStopper interface {
@@ -23,6 +24,7 @@ type TaskSpecPatch struct {
 	FileScope          *[]string
 	Inputs             *[]domain.FixedRef
 	DependsOn          *[]domain.TaskID
+	Presentation       *domain.TaskPresentation
 }
 type SupplementTaskRequest struct {
 	TaskID                                 domain.TaskID
@@ -92,16 +94,7 @@ func actionTask(r store.ReadRepository, cmd domain.CommandContext, id domain.Tas
 	if t.BusinessState.IsTerminal() {
 		return domain.TaskDocument{}, deliveryError(domain.ErrInvalidTransition, "task is terminal")
 	}
-	v, e := readContent(r, t.CurrentRevisionID)
-	if e != nil {
-		return domain.TaskDocument{}, e
-	}
-	if v.Structured.Task == nil {
-		return domain.TaskDocument{}, invalid("missing task document")
-	}
-	d := *v.Structured.Task
-	d.Task = t
-	return d, nil
+	return taskDocument(r, t)
 }
 func (s *Service) verifyActionRefs(ctx context.Context, refs []domain.FixedRef) error {
 	c := store.NewReferenceClosure()
@@ -110,9 +103,9 @@ func (s *Service) verifyActionRefs(ctx context.Context, refs []domain.FixedRef) 
 	}
 	return c.Verify(ctx, s.objects)
 }
-func taskPages(r store.ReadRepository) ([]domain.Task, error) {
+func taskPages(r store.ReadRepository, q domain.ListQuery) ([]domain.Task, error) {
 	var tasks []domain.Task
-	q := domain.ListQuery{Kind: domain.ListTasks, Limit: 1000}
+	q.Kind, q.Limit = domain.ListTasks, 1000
 	for {
 		p, e := r.List(q)
 		if e != nil {
@@ -125,7 +118,7 @@ func taskPages(r store.ReadRepository) ([]domain.Task, error) {
 		q.Cursor = p.NextCursor
 	}
 }
-func staleDrafts(r store.TxRepository, ids map[domain.TaskID]bool, sid domain.SubmissionID, now time.Time) error {
+func staleDrafts(r store.TxRepository, ids map[domain.TaskID]bool, submissions map[domain.SubmissionID]bool, now time.Time) error {
 	q := domain.ListQuery{Kind: domain.ListDecisions, Limit: 1000}
 	for {
 		p, e := r.List(q)
@@ -135,7 +128,7 @@ func staleDrafts(r store.TxRepository, ids map[domain.TaskID]bool, sid domain.Su
 		for _, d := range p.Decisions {
 			affected := ids[d.TaskID]
 			for _, b := range d.BaseRefs {
-				if ids[domain.TaskID(b.DocID)] || sid != "" && b.SubmissionID == sid {
+				if ids[domain.TaskID(b.DocID)] || submissions[b.SubmissionID] {
 					affected = true
 				}
 			}
@@ -154,7 +147,7 @@ func staleDrafts(r store.TxRepository, ids map[domain.TaskID]bool, sid domain.Su
 		q.Cursor = p.NextCursor
 	}
 }
-func stopTask(r store.TxRepository, id domain.TaskID, now time.Time) error {
+func releaseTaskLease(r store.TxRepository, id domain.TaskID) error {
 	a, e := r.Authority(domain.AuthorityQuery{TaskID: id})
 	if e != nil {
 		return e
@@ -168,6 +161,12 @@ func stopTask(r store.TxRepository, id domain.TaskID, now time.Time) error {
 		if e = r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateLease, Lease: &l}); e != nil {
 			return e
 		}
+	}
+	return nil
+}
+func stopTask(r store.TxRepository, id domain.TaskID, now time.Time) error {
+	if e := releaseTaskLease(r, id); e != nil {
+		return e
 	}
 	q := domain.ListQuery{Kind: domain.ListRuns, TaskID: id, Limit: 1000}
 	for {
@@ -212,10 +211,7 @@ func persistAction(r store.TxRepository, cmd domain.CommandContext, d domain.Tas
 	if e != nil {
 		return e
 	}
-	kind := domain.DocTypeTask
-	if d.Task.Kind == domain.TaskKindReview {
-		kind = domain.DocTypeReviewTask
-	}
+	kind := taskDocType(d.Task)
 	v := domain.Revision{ID: d.Task.CurrentRevisionID, DocType: kind, DocID: string(d.Task.ID), RevNum: d.Task.CurrentRevision, SpecRevision: d.Task.SpecRevision, ParentRevisionID: old, Structured: domain.RevisionContent{Task: &d}, RawMarkdown: raw, ContentSHA256: hash(raw), ChangeID: cid, CreatedAt: now}
 	if e = r.AppendRevision(v); e != nil {
 		return e
@@ -229,12 +225,7 @@ func persistAction(r store.TxRepository, cmd domain.CommandContext, d domain.Tas
 			return e
 		}
 	}
-	for _, topic := range []domain.OutboxTopic{domain.OutboxTopicExportRevision, domain.OutboxTopicSSEBroadcast} {
-		if e = r.AppendOutbox(domain.OutboxEvent{CauseID: string(cid) + "/" + string(topic) + "/" + string(d.Task.ID), Topic: topic, EventType: "task.updated", AggregateType: "task", AggregateID: string(d.Task.ID), Payload: domain.OutboxPayload{ChangeID: cid, RevisionID: v.ID, Revision: v.RevNum}, CreatedAt: now}); e != nil {
-			return e
-		}
-	}
-	return nil
+	return appendTaskOutbox(r, v)
 }
 func actionChange(r store.TxRepository, cmd domain.CommandContext, d domain.TaskDocument, action, reason string, now time.Time) (domain.ChangeID, error) {
 	id, e := newID("CH-")
@@ -242,7 +233,7 @@ func actionChange(r store.TxRepository, cmd domain.CommandContext, d domain.Task
 		return "", e
 	}
 	cid := domain.ChangeID(id)
-	e = r.AppendChange(domain.Change{ID: cid, PrincipalID: cmd.PrincipalID, Action: action, EntityType: domain.DocTypeTask, EntityID: string(d.Task.ID), BeforeRefs: []domain.FixedRef{{RevisionID: d.Task.CurrentRevisionID}}, Reason: reason, RequestSHA256: cmd.RequestSHA256, CreatedAt: now})
+	e = r.AppendChange(domain.Change{ID: cid, PrincipalID: cmd.PrincipalID, Action: action, EntityType: taskDocType(d.Task), EntityID: string(d.Task.ID), BeforeRefs: []domain.FixedRef{{RevisionID: d.Task.CurrentRevisionID}}, Reason: reason, RequestSHA256: cmd.RequestSHA256, CreatedAt: now})
 	return cid, e
 }
 func (s *Service) notifyStops(ctx context.Context, result TaskActionResult, err error) {
@@ -281,6 +272,9 @@ func applySpec(d *domain.TaskDocument, p *TaskSpecPatch) {
 	if p.DependsOn != nil {
 		d.Task.DependsOn = *p.DependsOn
 	}
+	if p.Presentation != nil {
+		d.Presentation = *p.Presentation
+	}
 }
 func validateActionSpec(r store.ReadRepository, d domain.TaskDocument) error {
 	check := d
@@ -289,59 +283,10 @@ func validateActionSpec(r store.ReadRepository, d domain.TaskDocument) error {
 	if e := validateDocument(check); e != nil {
 		return e
 	}
-	b, e := r.ProjectBinding(d.Task.ProjectID)
-	if e != nil {
+	if e := validateTaskSpec(r, d); e != nil {
 		return e
 	}
-	if (b == nil || d.Task.Kind == domain.TaskKindReview) && len(d.Task.FileScope) != 0 {
-		return invalid("file scope requires writable workdir")
-	}
-	ancestors := map[domain.TaskID]bool{}
-	parent := d.Task.ParentTaskID
-	for parent != "" {
-		if ancestors[parent] {
-			return invalid("parent cycle")
-		}
-		ancestors[parent] = true
-		t, e := r.Task(parent)
-		if e != nil {
-			return e
-		}
-		parent = t.ParentTaskID
-	}
-	visiting := map[domain.TaskID]bool{d.Task.ID: true}
-	done := map[domain.TaskID]bool{}
-	var visit func(domain.TaskID) error
-	visit = func(id domain.TaskID) error {
-		if visiting[id] || ancestors[id] {
-			return invalid("cyclic or ancestor dependency")
-		}
-		if done[id] {
-			return nil
-		}
-		t, e := r.Task(id)
-		if e != nil {
-			return e
-		}
-		if t.ProjectID != d.Task.ProjectID {
-			return invalid("dependency project mismatch")
-		}
-		visiting[id] = true
-		for _, dep := range t.DependsOn {
-			if e = visit(dep); e != nil {
-				return e
-			}
-		}
-		delete(visiting, id)
-		done[id] = true
-		return nil
-	}
-	for _, id := range d.Task.DependsOn {
-		if e = visit(id); e != nil {
-			return e
-		}
-	}
-	return nil
+	return ValidateTaskDAG(r, d.Task.ProjectID, d.Task)
 }
 func (s *Service) SupplementTask(ctx context.Context, cmd domain.CommandContext, req SupplementTaskRequest) (result TaskActionResult, err error) {
 	result.RunStopStatus = "none"
@@ -402,7 +347,7 @@ func (s *Service) SupplementTask(ctx context.Context, cmd domain.CommandContext,
 		if e != nil {
 			return e
 		}
-		if e = staleDrafts(r, map[domain.TaskID]bool{d.Task.ID: true}, "", now); e != nil {
+		if e = staleDrafts(r, map[domain.TaskID]bool{d.Task.ID: true}, nil, now); e != nil {
 			return e
 		}
 		return persistAction(r, cmd, d, cid, "supplement", req.Body, joinRefs(req.EvidenceRefs, req.message.refs), d.Task.OwnerMemberID, now)
@@ -483,7 +428,7 @@ func (s *Service) ReturnTask(ctx context.Context, cmd domain.CommandContext, req
 		if e = stopTask(r, d.Task.ID, now); e != nil {
 			return e
 		}
-		tasks, e := taskPages(r)
+		tasks, e := taskPages(r, domain.ListQuery{})
 		if e != nil {
 			return e
 		}
@@ -496,7 +441,7 @@ func (s *Service) ReturnTask(ctx context.Context, cmd domain.CommandContext, req
 				}
 			}
 		}
-		if e = staleDrafts(r, ids, sub.ID, now); e != nil {
+		if e = staleDrafts(r, ids, map[domain.SubmissionID]bool{sub.ID: true}, now); e != nil {
 			return e
 		}
 		return persistAction(r, cmd, d, cid, "return", body, joinRefs([]domain.FixedRef{{SubmissionID: sub.ID}}, req.message.refs), sub.MemberID, now)
@@ -530,14 +475,19 @@ func (s *Service) AcceptTask(ctx context.Context, cmd domain.CommandContext, req
 			return e
 		}
 		t := d.Task
-		if t.ClarificationPending {
+		if t.ClarificationPending || t.BlockReason != "" {
 			return deliveryError(domain.ErrInvalidTransition, "unresolved block")
 		}
 		allowed := t.BusinessState == domain.BusinessSubmitted || t.BusinessState == domain.BusinessAwaitingAcceptance
-		if t.Kind == domain.TaskKindAcceptance {
+		switch t.Kind {
+		case domain.TaskKindGroup:
+			allowed = t.BusinessState == domain.BusinessSubmitted
+		case domain.TaskKindAcceptance:
 			allowed = allowed || t.BusinessState == domain.BusinessPublished
-		} else if t.BusinessState == domain.BusinessReviewing {
-			allowed = req.Override && strings.TrimSpace(req.Reason) != ""
+		default:
+			if t.BusinessState == domain.BusinessReviewing {
+				allowed = req.Override && strings.TrimSpace(req.Reason) != ""
+			}
 		}
 		if !allowed {
 			return deliveryError(domain.ErrInvalidTransition, "acceptance state or override invalid")
@@ -548,30 +498,24 @@ func (s *Service) AcceptTask(ctx context.Context, cmd domain.CommandContext, req
 				return e
 			}
 		case domain.TaskKindAcceptance:
-			if len(t.Inputs) == 0 || req.AggregateRefs != nil && !equalRefSet(t.Inputs, req.AggregateRefs) {
+			if req.SubmissionID != "" || req.AggregateRefs != nil && !equalRefSet(t.Inputs, req.AggregateRefs) {
 				return invalid("acceptance requires exact fixed inputs")
+			}
+			if _, e = checkAcceptanceInputs(r, t); e != nil {
+				return e
+			}
+		case domain.TaskKindGroup:
+			if req.SubmissionID != "" || !equalRefSet(t.Inputs, req.AggregateRefs) {
+				return invalid("group requires the recorded aggregate references")
 			}
 		}
 		if t.Kind == domain.TaskKindExecution || t.Kind == domain.TaskKindGroup {
-			tasks, e := taskPages(r)
+			aggregate, e := childAggregate(r, t)
 			if e != nil {
 				return e
 			}
-			var aggregate []domain.FixedRef
-			for _, child := range tasks {
-				if child.ParentTaskID != t.ID || child.BusinessState == domain.BusinessCancelled {
-					continue
-				}
-				if child.BusinessState != domain.BusinessAccepted {
-					return deliveryError(domain.ErrInvalidTransition, "child not accepted")
-				}
-				aggregate = append(aggregate, domain.FixedRef{RevisionID: child.CurrentRevisionID})
-				if child.ActiveSubmissionID != "" {
-					aggregate = append(aggregate, domain.FixedRef{SubmissionID: child.ActiveSubmissionID})
-				}
-			}
-			if t.Kind == domain.TaskKindGroup && (!equalRefSet(aggregate, req.AggregateRefs) || !equalRefSet(t.Inputs, req.AggregateRefs)) {
-				return invalid("aggregate fixed references mismatch")
+			if t.Kind == domain.TaskKindGroup && !equalRefSet(aggregate, req.AggregateRefs) {
+				return deliveryError(domain.ErrInputChanged, "aggregate references no longer match required children")
 			}
 		}
 		now := time.Now().UTC()
@@ -661,7 +605,7 @@ func (s *Service) CancelTask(ctx context.Context, cmd domain.CommandContext, req
 				return e
 			}
 		}
-		return staleDrafts(r, ids, "", now)
+		return staleDrafts(r, ids, nil, now)
 	})
 	err = s.auditRouting(ctx, cmd.PrincipalID, string(req.TaskID), "", err, false)
 	result = restoredStops(result)

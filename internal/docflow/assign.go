@@ -57,33 +57,12 @@ func assignTask(r store.TxRepository, cmd domain.CommandContext, req AssignTaskR
 	if (t.BusinessState != domain.BusinessPublished && t.BusinessState != domain.BusinessNeedsRevision) || (t.Kind != domain.TaskKindExecution && t.Kind != domain.TaskKindReview) || t.BlockReason != "" || t.ClarificationPending {
 		return &domain.AppError{Code: domain.ErrInvalidTransition, Message: "task cannot be assigned"}
 	}
-	depError := func() error {
-		return &domain.AppError{Code: domain.ErrDependencyUnmet, Message: "task dependencies unmet"}
+	target, e := taskDependencies(r, t)
+	if e != nil {
+		return e
 	}
-	if t.Kind == domain.TaskKindReview && len(t.DependsOn) == 0 {
-		return depError()
-	}
-	for _, id := range t.DependsOn {
-		upstream, err := r.Task(id)
-		if err != nil {
-			return depError()
-		}
-		if t.Kind == domain.TaskKindExecution {
-			if upstream.BusinessState != domain.BusinessAccepted {
-				return depError()
-			}
-		} else {
-			if upstream.ActiveSubmissionID == "" || upstream.ActiveSubmissionID != t.TargetSubmissionID || (upstream.BusinessState != domain.BusinessSubmitted && upstream.BusinessState != domain.BusinessReviewing && upstream.BusinessState != domain.BusinessAwaitingAcceptance) {
-				return depError()
-			}
-			sub, err := r.Submission(t.TargetSubmissionID)
-			if err != nil || sub.TaskID != id || sub.SpecRevision != upstream.SpecRevision || sub.Outcome != domain.SubmissionOutcomeCompleted {
-				return depError()
-			}
-			if sub.MemberID == req.MemberID {
-				return invalid("reviewer cannot review own submission")
-			}
-		}
+	if t.Kind == domain.TaskKindReview && target.MemberID == req.MemberID {
+		return invalid("reviewer cannot review own submission")
 	}
 	ma, e := r.Authority(domain.AuthorityQuery{MemberID: req.MemberID})
 	if e != nil {

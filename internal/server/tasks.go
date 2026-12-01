@@ -94,6 +94,10 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 		return false
 	}
 	id := domain.TaskID(p[1])
+	if len(p) == 3 && (p[2] == "children" || p[2] == "decompose") {
+		s.orchestration(w, r, a, id, p[2])
+		return true
+	}
 	if len(p) == 2 && r.Method == "GET" {
 		s.taskDetail(w, r, id)
 		return true
@@ -121,6 +125,9 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 		UnknownQuotaAck       bool
 		SpecPatch             *docflow.TaskSpecPatch
 		Spec                  *docflow.TaskSpecPatch
+		ProjectID             *domain.ProjectID
+		Summarize             bool
+		Summary               string
 		Body                  string
 		ResolveBlock          bool
 		EvidenceRefs          []domain.FixedRef
@@ -147,6 +154,17 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 		return true
 	}
 	cmd := command(r, a, b)
+	base := docflow.TaskBaseline{TaskID: id, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision}
+	if b.ProjectID != nil {
+		if r.Method != http.MethodPatch || b.SpecPatch != nil || b.Spec != nil || b.Summarize || b.ResolveBlock || b.AggregateRefs != nil || b.Summary != "" || b.Body != "" || b.Assign {
+			s.respond(w, r, 0, nil, failure(domain.ErrInvalidRequest))
+			return true
+		}
+	}
+	if (b.Summarize || b.Summary != "") && action != "supplement" {
+		s.respond(w, r, 0, nil, failure(domain.ErrInvalidRequest))
+		return true
+	}
 	var result domain.CommitResult
 	var e error
 	var sender domain.SenderType
@@ -187,6 +205,27 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 	case "assign":
 		result, e = s.cfg.Flow.AssignTask(r.Context(), cmd, docflow.AssignTaskRequest{TaskID: id, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, MemberID: b.MemberID, AppointmentRevisionID: b.AppointmentRevisionID, UnknownQuotaAck: b.UnknownQuotaAck})
 	case "supplement":
+		if b.ProjectID != nil {
+			result, e = s.cfg.Flow.MoveTaskSubtree(r.Context(), cmd, docflow.MoveTaskSubtreeRequest{TaskBaseline: base, ProjectID: *b.ProjectID})
+			s.commitResponseFor(w, r, 200, result, e, string(id))
+			return true
+		}
+		if b.Summarize {
+			if b.SpecPatch != nil || b.Spec != nil || b.ResolveBlock || b.Assign || b.EvidenceRefs != nil || b.Summary != "" && b.Body != "" {
+				e = failure(domain.ErrInvalidRequest)
+				break
+			}
+			summary := b.Summary
+			if summary == "" {
+				summary = b.Body
+			}
+			result, e = s.cfg.Flow.SummarizeGroupTask(r.Context(), cmd, docflow.SummarizeGroupTaskRequest{TaskBaseline: base, Summary: summary, AggregateRefs: b.AggregateRefs})
+			break
+		}
+		if b.AggregateRefs != nil || b.Summary != "" {
+			e = failure(domain.ErrInvalidRequest)
+			break
+		}
 		patch := b.SpecPatch
 		if patch == nil {
 			patch = b.Spec
@@ -208,6 +247,87 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 	s.commitResponse(w, r, 200, result, e)
 	return true
 }
+
+func (s *Server) orchestration(w http.ResponseWriter, r *http.Request, a store.AdminSession, id domain.TaskID, action string) {
+	if r.Method == http.MethodGet && action == "children" {
+		var graph docflow.ChildrenGraph
+		err := s.view(r, func(repo store.ReadRepository) error {
+			var err error
+			graph, err = docflow.BuildChildrenGraph(repo, id)
+			return err
+		})
+		tasks := make([]map[string]any, 0, len(graph.Tasks))
+		for _, node := range graph.Tasks {
+			t := node.Task
+			v := taskDTO(t).(map[string]any)
+			v["parent_task_id"], v["kind"], v["depends_on"], v["presentation"] = t.ParentTaskID, t.Kind, t.DependsOn, node.Presentation
+			tasks = append(tasks, v)
+			graph.Readiness[t.ID] = s.cfg.Flow.VerifyReadinessInputs(r.Context(), graph.Readiness[t.ID])
+		}
+		s.respond(w, r, 200, map[string]any{"tasks": tasks, "edges": graph.Edges, "readiness": graph.Readiness}, err)
+		return
+	}
+	if r.Method != http.MethodPost {
+		s.respond(w, r, 0, nil, failure(domain.ErrNotFound))
+		return
+	}
+	type baseline struct {
+		ExpectedRevision     int64  `json:"expected_revision"`
+		ExpectedSpecRevision int64  `json:"expected_spec_revision"`
+		Mode                 string `json:"mode"`
+	}
+	if action == "children" {
+		var b struct {
+			baseline
+			Spec       fields           `json:"spec"`
+			Assign     bool             `json:"assign"`
+			Assignment assignmentFields `json:"assignment"`
+		}
+		if err := decode(w, r, &b); err != nil {
+			s.respond(w, r, 0, nil, err)
+			return
+		}
+		var d domain.TaskDocument
+		apply(&d, b.Spec)
+		req := docflow.CreateChildTaskRequest{
+			TaskBaseline: docflow.TaskBaseline{TaskID: id, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision},
+			Document:     d, Mode: b.Mode, Assign: b.Assign, Assignment: b.Assignment.domain(),
+		}
+		v, err := s.cfg.Flow.CreateChildTask(r.Context(), command(r, a, b), req)
+		if b.Mode == "draft" {
+			s.respond(w, r, 201, docflow.NewTaskDraft{DraftID: domain.TaskDraftID(v.EntityID), Version: 1}, err)
+		} else {
+			s.published(w, r, v, err)
+		}
+		return
+	}
+	var b struct {
+		baseline
+		Intent   string `json:"intent"`
+		Children []struct {
+			LocalKey      string          `json:"local_key"`
+			Spec          fields          `json:"spec"`
+			DependsOn     []domain.TaskID `json:"depends_on"`
+			DependsOnKeys []string        `json:"depends_on_keys"`
+		} `json:"children"`
+	}
+	if err := decode(w, r, &b); err != nil {
+		s.respond(w, r, 0, nil, err)
+		return
+	}
+	req := docflow.DecomposeTaskRequest{
+		TaskBaseline: docflow.TaskBaseline{TaskID: id, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision},
+		Mode:         b.Mode, Intent: b.Intent,
+	}
+	for _, item := range b.Children {
+		var d domain.TaskDocument
+		apply(&d, item.Spec)
+		req.Children = append(req.Children, docflow.DecomposeChild{LocalKey: item.LocalKey, Document: d, DependsOn: item.DependsOn, DependsOnKeys: item.DependsOnKeys})
+	}
+	v, err := s.cfg.Flow.DecomposeTask(r.Context(), command(r, a, b), req)
+	s.respond(w, r, 201, v, err)
+}
+
 func (s *Server) view(r *http.Request, fn func(store.ReadRepository) error) error {
 	if s.cfg.Transactions == nil {
 		return failure(domain.ErrNotReady)

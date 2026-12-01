@@ -126,6 +126,7 @@ type AssistantDraft struct {
 	Kind              AssistantDraftKind
 	Status            AssistantDraftStatus
 	Action            DirectiveKind
+	Intent            string `json:",omitempty"`
 	Questions         []string
 	TaskProposal      *TaskDocument
 	DirectiveProposal *Message

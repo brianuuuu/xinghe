@@ -101,6 +101,7 @@ type CommitResult struct {
 	RunID        RunID
 	ChangeID     ChangeID
 	RevisionIDs  []RevisionID
+	DraftIDs     []TaskDraftID `json:",omitempty"`
 	SubmissionID SubmissionID
 	OutboxSeq    int64
 	MessageID    MessageID       `json:",omitempty"`
@@ -274,6 +275,7 @@ type TaskDocument struct {
 	AssignmentReason   string
 	AcceptanceCriteria []string
 	Summary            string
+	Presentation       TaskPresentation
 }
 type ReportDocument struct {
 	TaskID    TaskID

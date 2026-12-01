@@ -27,14 +27,20 @@ func snake(s string) string {
 func wire(v any) any {
 	b, _ := json.Marshal(v)
 	var out any
-	_ = json.Unmarshal(b, &out)
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	_ = dec.Decode(&out)
 	var walk func(any) any
 	walk = func(v any) any {
 		switch x := v.(type) {
 		case map[string]any:
 			m := map[string]any{}
 			for k, v := range x {
-				m[snake(k)] = walk(v)
+				if k == "Presentation" {
+					m["presentation"] = v
+				} else {
+					m[snake(k)] = walk(v)
+				}
 			}
 			return m
 		case []any:
