@@ -1,28 +1,170 @@
-import { useEffect, useState } from 'react'
-import { api, APIError, clearSession, login, markdown } from './lib/api'
-import { savedTheme, setTheme, Theme } from './lib/theme'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { api, APIError, expireSession, login, logout, onSessionExpired } from './lib/api'
+import { connectEvents, type Connection } from './lib/events'
+import { errorText, useAction, useList } from './lib/hooks'
+import { savedTheme, setTheme, type Theme } from './lib/theme'
+import { readRoute, workbench } from './lib/router'
+import type { ProjectSummary, Session, State } from './lib/types'
+import { ErrorBox } from './components/common'
+import { Jobs, knownExports, rememberExports } from './components/Jobs'
+import Launcher from './pages/Launcher'
+import Workbench from './pages/Workbench'
 import './styles/theme.css'
-type Fields = {title: string; goal: string; acceptance_criteria: string[] | null}
-type Draft = {draft_id: string; project_id: string; version: number; status: string; draft_json: Fields; raw_markdown: string}
-type Task = {task_id: string; title: string; revision_id: string}
-type Project = {project_id: string; name: string}
-type Page<T> = {items: T[]; next_cursor: string}
+import './styles/workspace.css'
+
+function Login({ loadError, onLogin }: { loadError: string; onLogin: (session: Session) => void }) {
+  const action = useAction()
+  return <form className="login" onSubmit={event => {
+    event.preventDefault()
+    const input = event.currentTarget.elements.namedItem('credential') as HTMLInputElement
+    const credential = input.value.trim()
+    input.value = ''
+    void action.run(async () => onLogin(await login(credential)))
+  }}>
+    <h1>管理员登录</h1>
+    <label>本机一次性凭据<input name="credential" type="password" autoComplete="off" required /></label>
+    <ErrorBox error={action.error || loadError} />
+    <button className="primary" disabled={action.busy}>{action.busy ? '登录中…' : '登录'}</button>
+  </form>
+}
+
+function Topbar({ picker, page, workspace, children }: {
+  picker: ReactNode; page?: 'launcher' | 'workbench'; workspace?: string; children?: ReactNode
+}) {
+  return <header className="topbar">
+    <a href="#/" className="brand"><img src="./logo.svg" alt="" /><strong>星河</strong></a>
+    {page && <nav aria-label="工作区" className="top-nav">
+      <a href="#/" aria-current={page === 'launcher' ? 'page' : undefined}>大厅</a>
+      <a href={workspace} aria-current={page === 'workbench' ? 'page' : undefined}>工作台</a>
+    </nav>}
+    <span className="spacer" />{picker}{children}
+  </header>
+}
+
+function SignedIn({ picker, onLogout }: { picker: ReactNode; onLogout: () => void }) {
+  const [route, setRoute] = useState(readRoute)
+  const [workspace, setWorkspace] = useState(() => route.page === 'workbench' ? window.location.hash : workbench('P-inbox'))
+  const [snapshot, setSnapshot] = useState<State>()
+  const [epoch, setEpoch] = useState(0)
+  const [connection, setConnection] = useState<Connection>('connecting')
+  const [error, setError] = useState('')
+  const latestRead = useRef(0)
+  const [jobs, setJobs] = useState(false)
+  const [exports, setExports] = useState(knownExports)
+  const action = useAction()
+  const [request, setRequest] = useState(0)
+  const refresh = useCallback(() => setRequest(n => n + 1), [])
+  const projects = useList<ProjectSummary>(snapshot ? '/projects' : '', epoch)
+
+  useEffect(() => {
+    const update = () => {
+      const next = readRoute()
+      setRoute(next)
+      if (next.page === 'workbench') setWorkspace(window.location.hash)
+    }
+    if (!window.location.hash) window.history.replaceState(null, '', '#/')
+    window.addEventListener('hashchange', update)
+    return () => window.removeEventListener('hashchange', update)
+  }, [])
+
+  const loadState = useCallback(async (signal: AbortSignal) => {
+    const read = ++latestRead.current
+    const state = await api<State>('/state?limit=200', 'GET', undefined, signal)
+    if (!signal.aborted && read === latestRead.current) {
+      setSnapshot(previous => previous && previous.service_generation === state.service_generation
+        && previous.read_at_seq > state.read_at_seq ? previous : state)
+      setEpoch(n => n + 1)
+      setError('')
+    }
+    return state
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    void connectEvents({
+      signal: controller.signal,
+      onReset: async signal => {
+        if (timer) clearTimeout(timer)
+        timer = undefined
+        return loadState(signal)
+      },
+      onEvent: () => {
+        if (timer) return
+        timer = setTimeout(() => { timer = undefined; refresh() }, 150)
+      },
+      onUnauthorized: expireSession,
+      onConnection: setConnection,
+      onError: error => setError(errorText(error)),
+    })
+    return () => {
+      controller.abort()
+      if (timer) clearTimeout(timer)
+    }
+  }, [loadState, refresh])
+
+  useEffect(() => {
+    if (!request) return
+    const controller = new AbortController()
+    void loadState(controller.signal).catch(error => {
+      if (!controller.signal.aborted) {
+        setEpoch(n => n + 1)
+        setError(errorText(error))
+      }
+    })
+    return () => controller.abort()
+  }, [request, loadState])
+
+  const readError = error || action.error
+  return <>
+    <Topbar picker={picker} page={route.page} workspace={workspace}>
+      <span className="connection" data-connection={connection} role="status">
+        {connection === 'connected' ? '实时连接' : connection === 'connecting' ? '连接中' : '正在重连'}
+      </span>
+      <button onClick={() => setJobs(true)}>备份 / 导出</button>
+      <button disabled={action.busy} onClick={() => void action.run(async () => { await logout(); onLogout() })}>登出</button>
+    </Topbar>
+    <ErrorBox error={readError} retry={error ? refresh : undefined} />
+    <ErrorBox error={projects.error} retry={projects.retry} />
+    {snapshot && (route.page === 'workbench'
+      ? <Workbench route={route} projects={projects} epoch={epoch} refresh={refresh} />
+      : <Launcher projects={projects} epoch={epoch} refresh={refresh} pending={snapshot.counts.pending ?? 0} />)}
+    {jobs && <Jobs project={route.project} projects={projects.data ?? snapshot?.projects ?? []} epoch={epoch} exports={exports}
+      addExport={id => {
+        const ids = [id, ...exports.filter(value => value !== id)]
+        rememberExports(ids)
+        setExports(ids)
+      }} onClose={() => setJobs(false)} />}
+  </>
+}
+
 export default function App() {
- const [theme, chooseTheme] = useState<Theme>(savedTheme), [signed, setSigned] = useState(false), [credential, setCredential] = useState(''), [error, setError] = useState(''), [busy, setBusy] = useState(false)
- const [health, setHealth] = useState(''), [projects, setProjects] = useState<Project[]>([]), [project, setProject] = useState('P-inbox'), [drafts, setDrafts] = useState<Draft[]>([]), [tasks, setTasks] = useState<Task[]>([]), [draft, setDraft] = useState<Draft | null>(null)
- const [title, setTitle] = useState(''), [goal, setGoal] = useState(''), [criteria, setCriteria] = useState(''), [raw, setRaw] = useState(''), [preview, setPreview] = useState<string | null>(null)
- useEffect(() => { setTheme(theme) }, [theme])
- async function all<T>(path: string): Promise<T[]> { const items: T[] = []; let cursor = ''; do { const p = await api<Page<T>>(path + (path.includes('?') ? '&' : '?') + 'cursor=' + encodeURIComponent(cursor)); items.push(...p.items); cursor = p.next_cursor } while(cursor); return items }
- async function refresh() { const [h,p,d,t] = await Promise.all([api<{readiness:string}>('/health'),all<Project>('/projects'),all<Draft>('/drafts?project_id='+encodeURIComponent(project)),all<Task>('/tasks?project_id='+encodeURIComponent(project))]); setHealth(h.readiness);setProjects(p);setDrafts(d.filter(v=>v.status==='editing'));setTasks(t) }
- async function act(fn: () => Promise<void>) { setBusy(true);setError('');try {await fn()}catch(e){setError(e instanceof Error ? e.message : '操作失败');if(e instanceof APIError && e.code==='unauthorized'){setSigned(false);clearSession()}}finally{setBusy(false)} }
- useEffect(()=>{void act(async()=>{try{await api('/auth/session');setSigned(true)}catch(e){if(e instanceof APIError && e.code==='unauthorized'){setSigned(false);clearSession();return}throw e}})},[])
- useEffect(()=>{if(signed)void act(refresh)},[signed,project])
- function edit(d: Draft | null) {setDraft(d);setTitle(d?.draft_json.title ?? '');setGoal(d?.draft_json.goal ?? '');setCriteria(d?.draft_json.acceptance_criteria?.join('\n') ?? '');setRaw(d?.raw_markdown ?? '')}
- async function save(): Promise<Draft> { const fields = {title,goal,acceptance_criteria:criteria.split('\n').map(v=>v.trim()).filter(Boolean)}; const result = draft ? await api<{draft_id:string}>(`/drafts/${draft.draft_id}`,'PATCH',{expected_version:draft.version,patch:fields,raw_markdown:raw}) : await api<{draft_id:string}>('/drafts','POST',{project_id:project,partial_fields:fields,raw_markdown:raw});const d=await api<Draft>(`/drafts/${result.draft_id}`);edit(d);await refresh();return d }
- const picker=<select aria-label="主题" value={theme} onChange={e=>chooseTheme(e.target.value as Theme)}><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select>
- return <><header><strong>星河</strong>{signed&&<span className="badge">{health==='ready'?'就绪':'连接中'}</span>}<span className="spacer"/>{picker}{signed&&<button disabled={busy} onClick={()=>void act(async()=>{await api('/auth/session','DELETE');clearSession();setSigned(false);edit(null);setPreview(null)})}>登出</button>}</header>{error&&<div className="error" role="alert">{error}</div>}
- {!signed?<form className="login" onSubmit={e=>{e.preventDefault();void act(async()=>{await login(credential);setCredential('');setSigned(true)})}}><h1>登录工作台</h1><label>本机一次性凭据<input type="password" autoComplete="off" required value={credential} onChange={e=>setCredential(e.target.value)}/></label><button className="primary" disabled={busy}>登录</button></form>:<main className="layout"><aside><h2>项目</h2><nav>{projects.map(p=><button key={p.project_id} aria-pressed={project===p.project_id} disabled={busy} onClick={()=>{setProject(p.project_id);edit(null)}}>{p.name}</button>)}</nav><h2>草稿</h2><button className="item" disabled={busy} onClick={()=>edit(null)}>＋ 新建草稿</button>{drafts.map(d=><button className="item" key={d.draft_id} disabled={busy} onClick={()=>void act(async()=>edit(await api<Draft>(`/drafts/${d.draft_id}`)))}>{d.draft_json.title||'未命名草稿'}</button>)}</aside>
- <section className="editor"><h2>{draft?'编辑草稿':'新建任务'}</h2><fieldset disabled={busy} style={{border:0,padding:0,margin:0}}><label>标题<input value={title} onChange={e=>setTitle(e.target.value)}/></label><label>目标<textarea value={goal} onChange={e=>setGoal(e.target.value)}/></label><label>验收标准<textarea value={criteria} onChange={e=>setCriteria(e.target.value)}/></label><label>Markdown 原稿<textarea value={raw} onChange={e=>setRaw(e.target.value)}/></label></fieldset><div className="actions"><button disabled={busy} onClick={()=>void act(async()=>{await save()})}>保存草稿</button><button className="primary" disabled={busy} onClick={()=>void act(async()=>{const d=await save();await api(`/drafts/${d.draft_id}/publish`,'POST',{expected_version:d.version,assign:false});edit(null);await refresh()})}>发布任务</button>{draft&&<button className="danger" disabled={busy} onClick={()=>void act(async()=>{await api(`/drafts/${draft.draft_id}`,'DELETE',{expected_version:draft.version});edit(null);await refresh()})}>丢弃</button>}</div></section>
- <section className="tasks"><h2>已发布任务</h2>{tasks.map(t=><button className="item" key={t.task_id} disabled={busy} onClick={()=>void act(async()=>setPreview(await markdown(t.revision_id)))}>{t.title}</button>)}</section></main>}
- {preview!==null&&<div className="overlay" onClick={()=>setPreview(null)}><section className="drawer" role="dialog" aria-modal="true" aria-label="Markdown 原稿" onClick={e=>e.stopPropagation()}><button autoFocus onClick={()=>setPreview(null)}>关闭</button><h2>Markdown 原稿</h2><pre>{preview}</pre></section></div>}</>
+  const [session, setSession] = useState<Session | null>()
+  const [loadError, setLoadError] = useState('')
+  const [theme, chooseTheme] = useState(savedTheme)
+  useEffect(() => { setTheme(theme) }, [theme])
+  useEffect(() => {
+    const controller = new AbortController()
+    const unsubscribe = onSessionExpired(() => {
+      setLoadError('会话已失效，请重新登录。')
+      setSession(null)
+    })
+    void api<Session>('/auth/session', 'GET', undefined, controller.signal).then(
+      result => { if (!controller.signal.aborted) setSession(result) },
+      error => {
+        if (controller.signal.aborted) return
+        setLoadError(error instanceof APIError && error.status === 401 ? '' : errorText(error))
+        setSession(null)
+      },
+    )
+    return () => { controller.abort(); unsubscribe() }
+  }, [])
+
+  const picker = <select aria-label="主题" value={theme} onChange={event => chooseTheme(event.target.value as Theme)}>
+    <option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option>
+  </select>
+  return <div className="shell">{session ? <SignedIn picker={picker} onLogout={() => { setLoadError(''); setSession(null) }} /> : <>
+    <Topbar picker={picker} />
+    {session === null ? <Login loadError={loadError} onLogin={setSession} /> : <p className="login" role="status">正在检查会话…</p>}
+  </>}</div>
 }

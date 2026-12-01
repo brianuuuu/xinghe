@@ -90,6 +90,8 @@ P1-5 已实现（2026-11-30）：`docflow/actions.go` 提供 supplement/return/a
 
 P1-6 已实现（2026-12-01）：补齐 P1 全部 REST 端点（`/state`、`/health`、`/exports/full*`、`/projects*` 含绑定显式审批解绑与共享资料、`/roles*`、`/appointments*`、`/members*` 含不可变模型校验与受控 `/probe`、`/tasks*`、`/drafts*`、`/revisions*`、`/diff`、`/submissions*`、`/artifacts*` 与 `/runs*`），保持统一 JSON 信封、幂等与 `read_at_seq`/`service_generation` 一致快照元数据。`GET /artifacts/{hash}` 强制经 `ReferenceClosure` 核验 `submission_id`/`revision_id` 引用上下文，无上下文或猜未引用哈希返 `403 forbidden`，响应降级为 `application/octet-stream` + `nosniff` + `attachment`。`GET /runs/{id}/logs` 经路径安全与重解析点核验只读受控日志目录并逐行脱敏分页；`GET /api/v1/events` SSE 严格对齐附录 C.3，先注册有界订阅再从数据库独立回放无隙接实时，覆盖跨 topic 空隙、慢客户端隔离溢出、非法/过期/换代游标 `reset_required`、心跳不推进水位与会话撤销断开。`runtime/executor.go` 与 `cmd/xinghe/wiring.go` 完成 `docflow`/`runtime`/`store`/`server` 组合根装配与后台三路 outbox 消费循环。Windows build、vet、全仓测试（含 19 条 DAG、SSE 契约与全端点测试）、gofmt 与 diff 检查通过；未新增依赖或未批准 DB 删除操作，前端闭环与实机双 CLI 退出门槛随 P1-7 推进。
 
+P1-7 已实现（2026-12-01）：`web/src/` 拆分大厅、三栏工作台及共用组件，接入项目与目录、共享资料、成员与任命、草稿发布、任务动作、文档 Diff、交付与运行诊断、备份和完整历史导出。双页共享 Cookie 会话、CSRF 与幂等写入、哈希路由、单一 SSE 连接和 `/state` 重建，支持浅色、深色和跟随系统。解绑提交前要求确认目录、原因和版本。预览只渲染消毒后的 Markdown，附件下载绑定固定引用。TypeScript、Vite 构建、Node 10 项测试、Go 全仓测试及主题色静态检查通过。本机通过 Vite 代理对真实后端验证了无助理草稿发布、SSE、补充与取消、版本冲突、受权附件下载及备份导出。当前环境的浏览器访问审批拦截了实际页面交互、布局与浏览器交付验收验证。
+
 ### 3.2 P1 退出门槛与故障注入验收矩阵
 - [ ] **双 CLI 实机双态闭环**：分别用真实 Codex CLI 与 Antigravity CLI (agy) 完成「无目录」和「有目录（含普通目录与既有 Git 仓各 1 次）」的 `发布 → 执行 → 交付 → 验收`，禁止仅用 mock 替代。
 - [ ] **8 类必测故障注入全绿**：① 对象落盘后崩溃；② 事务成功后断连丢回包；③ 导出目录失败重试；④ 已引用对象缺失阻断；⑤ 扫描超预算/扫中文件变化；⑥ 运行中修改 `.gitignore`；⑦ `file_scope` 越界与 symlink 逃逸；⑧ 取消与交付并发竞争。

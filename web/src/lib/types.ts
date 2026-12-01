@@ -1,0 +1,160 @@
+export type List<T> = { items: T[]; next_cursor: string; read_at_seq: number }
+export type ErrorInfo = { code: string; message: string; details: unknown; retryable: boolean }
+export type Envelope<T> = {
+  ok: boolean
+  data: T | null
+  error: ErrorInfo | null
+  meta: { request_id: string; service_generation: number; read_at_seq?: number }
+}
+export type Session = { principal_id: string; expires_at: string; service_generation: number }
+export type SessionExchange = Session & { csrf_token: string; token: string }
+
+export type BusinessState = 'published' | 'submitted' | 'reviewing' | 'needs_revision'
+  | 'awaiting_acceptance' | 'accepted' | 'cancelled'
+export type RunState = 'queued' | 'starting' | 'running' | 'blocked' | 'stopping' | 'exited' | 'failed' | 'unknown'
+export type Harness = 'codex' | 'antigravity'
+export type TaskKind = 'execution' | 'review' | 'group' | 'acceptance'
+export type Outcome = 'completed' | 'blocked' | 'failed'
+export type TaskView = 'all' | 'pending' | 'active' | 'draft' | 'done' | 'cancelled'
+export type FixedRef = { revision_id?: string; submission_id?: string; object_hash?: string }
+export type ObjectRef = { sha256: string; size: number; media_type: string }
+export type ArtifactRef = { path: string; object: ObjectRef }
+
+export type ProjectBinding = {
+  project_id: string; local_workdir: string; canonical_workdir: string
+  exclude_rules: string[] | null; version: number; updated_at: string
+}
+type DocumentHead = { id: string; current_revision_id: string; current_revision: number }
+export type Project = DocumentHead & {
+  project_id: string; name: string; goal: string; background: string; archive_reason: string
+  shared_docs: FixedRef[] | null; archived: boolean; is_inbox: boolean; created_at: string; updated_at: string
+}
+export type ProjectSummary = Project & { binding: ProjectBinding | null; task_count: number }
+export type ProjectDoc = DocumentHead & {
+  project_id: string; name: string; body: string; archived: boolean; artifact_refs: ArtifactRef[] | null
+}
+export type Role = DocumentHead & {
+  name: string; responsibilities: string; principles: string; boundaries: string; archived: boolean
+}
+export type Appointment = DocumentHead & {
+  member_id: string; role_id: string; role_revision_id: string; responsibilities: string
+  methods: string; boundaries: string; issued_by: string; revoked_at: string | null
+}
+export type Member = {
+  id: string; name: string; harness: Harness; model: string; quota_pool_id: string
+  default_role_id: string; capabilities: string[] | null; can_be_assistant: boolean; enabled: boolean; version: number
+  cli_config: { harness: Harness; model: string; executable: string; args: string[] | null; credential_ref: string }
+}
+export type CLICapabilities = {
+  harness: Harness; version: string; native_executable: string; native_args: string[] | null
+  models: string[] | null; supports_schema: boolean; supports_stdin: boolean
+}
+export type Probe = { probe_id: string; capabilities: CLICapabilities | null }
+
+export type Task = DocumentHead & {
+  project_id: string; parent_task_id: string; title: string; kind: TaskKind; owner_member_id: string
+  appointment_revision_id: string; business_state: BusinessState; spec_revision: number
+  depends_on: string[] | null; file_scope: string[] | null; inputs: FixedRef[] | null
+  target_submission_id: string; active_submission_id: string; clarification_pending: boolean
+  block_reason: string; block_evidence_refs: FixedRef[] | null; created_at: string; updated_at: string
+}
+export type TaskRow = Task & { task_id: string; entity_type?: 'task' }
+export type TaskSpec = {
+  title: string; goal: string; acceptance_criteria: string[] | null; assignment_reason: string
+  file_scope: string[] | null; inputs: FixedRef[] | null; depends_on: string[] | null
+}
+export type Draft = {
+  draft_id: string; task_id: string; project_id: string; base_revision_id: string; version: number
+  status: 'editing' | 'published' | 'discarded'; raw_markdown: string
+  draft_json: Task & Pick<TaskSpec, 'goal' | 'acceptance_criteria' | 'assignment_reason'>
+  entity_type?: 'draft'; read_at_seq?: number
+}
+export type TaskDocument = Pick<TaskSpec, 'goal' | 'acceptance_criteria' | 'assignment_reason'> & { task: Task; summary: string }
+type Report = {
+  task_id: string; run_id: string; outcome: Outcome; summary: string; artifacts: ArtifactRef[] | null
+  checks: { name: string; status: string; evidence: string }[] | null
+}
+export type Revision = {
+  id: string; doc_type: 'project' | 'project_doc' | 'role' | 'appointment' | 'task' | 'review_task' | 'report'
+  doc_id: string; rev_num: number; raw_markdown: string; content_sha256: string
+  parent_revision_id: string; spec_revision: number; change_id: string; created_at: string
+  structured: {
+    project: Project | null; project_doc: ProjectDoc | null; role: Role | null
+    appointment: Appointment | null; task: TaskDocument | null; report: Report | null
+  }
+}
+export type TaskDetail = {
+  task_id: string; project_id: string; title: string; business_state: BusinessState; revision_id: string
+  current_revision: number; spec_revision: number; task: Task; revision: Revision; children: TaskRow[]
+  read_at_seq: number; latest_run: Run | null; active_run: Run | null; active_submission: Submission | null
+  readiness: { ready: boolean; reasons: string[] }
+}
+export type Message = {
+  id: string; task_id: string; sender_type: string; sender_id: string; target_type: string; target_id: string
+  directive: string; report: string; body: string; refs: FixedRef[] | null; run_id: string; change_id: string; created_at: string
+}
+type FilterPolicy = {
+  engine_version: string; case_insensitive: boolean; root_identity: { path: string; device: string; file_id: string }
+  policy_hash: string; hard_excludes: string[] | null; sensitive_rules: string[] | null; mode: string
+  binding_version: number; exclude_rules: string[] | null; gitignore_refs: ArtifactRef[] | null
+  max_files: number; max_file_bytes: number; max_total_bytes: number; max_duration: number
+}
+export type Submission = {
+  id: string; task_id: string; task_revision_id: string; spec_revision: number; appointment_revision_id: string
+  run_id: string; member_id: string; lease_epoch: number; outcome: Outcome; input_refs: FixedRef[] | null
+  report_revision_id: string; artifact_refs: ArtifactRef[] | null; filter_policy: FilterPolicy
+  base_snapshot_hash: string; result_snapshot_hash: string; patch_object_hash: string; observed_git_head: string
+  submitted_by: string; change_id: string; created_at: string
+}
+type ProcessIdentity = { pid: number; creation_time: string; job_id: string; native_executable: string; service_generation: number }
+export type Run = {
+  id: string; task_id: string; member_id: string; purpose: 'execute' | 'review' | 'inquire' | 'draft'; state: RunState
+  authorization_change_id: string; authorization_key?: string; task_revision_id: string; spec_revision: number
+  appointment_revision_id: string; lease_epoch: number; service_generation: number; context_refs: FixedRef[] | null
+  filter_policy: FilterPolicy; base_snapshot_hash: string; result_snapshot_hash: string; process_identity: ProcessIdentity | null
+  stop_requested_at: string | null; exit_code: number | null; last_error_code: string
+  created_at: string; started_at: string | null; ended_at: string | null
+}
+export type RunDetail = Run & {
+  lease: { task_id: string; run_id: string; member_id: string; epoch: number; service_generation: number; expires_at: string | null } | null
+  errors: string[]
+}
+export type LogStream = 'all' | 'stdout' | 'stderr'
+export type Logs = { lines: { text: string; line: number; stream: Exclude<LogStream, 'all'> }[]; next_cursor: string }
+export type RevisionDiff = {
+  from_revision_id: string; to_revision_id: string; unified_diff: string
+  fields: { field: string; from: unknown; to: unknown }[] | null
+  sections: { section: string; from: string; to: string }[] | null
+}
+export type StateCursor = { service_generation: number; read_at_seq: number }
+export type State = StateCursor & {
+  projects: Project[]; tasks: TaskRow[]; drafts: Draft[]; members: Member[]
+  roles: Role[]; appointments: Appointment[]; runs: Run[]; counts: Partial<Record<BusinessState | 'pending', number>>
+}
+export type Event = {
+  schema_version: 1; event_id: string; seq: number; service_generation: number; type: string
+  cause_id: string; occurred_at: string; aggregate: { type: string; id: string; revision: number }
+  data: { change_id: string; revision_id: string; submission_id: string; run_id: string; audit_id: string; service_generation: number; revision: number }
+}
+export type Published = { task_id: string; revision_id: string; change_id: string; current_revision: number; spec_revision: number; run_id: string }
+export type Commit = {
+  entity_id: string; change_id: string; revision_ids: string[] | null; run_id: string; submission_id: string
+  outbox_seq: number; stop_run_ids: string[] | null; run_stop_status: string; probe_id: string; probe: CLICapabilities | null
+  revision_id?: string; current_revision?: number; spec_revision?: number
+}
+type ManifestFile = { path?: string; sha256: string; size: number }
+type Manifest = {
+  schema_version: number; status: string; reason: string; created_at: string; verified_at: string
+  data_format_version: string; service_generation: number; objects: ManifestFile[] | null; manifest_hash: string
+}
+export type BackupJob = {
+  job_id: string; status: string; manifest_hash?: string; verified_at?: string; errors: string[] | null
+  manifest?: Manifest & { backup_id: string; sqlite_version: string; sqlite_source_id: string; database: ManifestFile }
+}
+export type ExportJob = {
+  job_id: string; status: string; verified_count?: number; download_ref?: string; errors: string[] | null
+  manifest?: (Manifest & {
+    export_id: string; project_id: string; read_at_seq: number; verified_count: number
+    files: { path: string; sha256: string; revision_id: string }[] | null
+  }) | null
+}
