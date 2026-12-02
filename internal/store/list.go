@@ -131,6 +131,13 @@ func (r *readRepository) List(q domain.ListQuery) (p domain.Page, err error) {
 		where += " AND parent_task_id=?"
 		args = append(args, q.ParentTaskID)
 	}
+	if q.ReviewSourceTaskID != "" {
+		if q.Kind != domain.ListTasks {
+			return p, problem(domain.ErrInvalidRequest, "review source filter unsupported")
+		}
+		where += " AND kind='review' AND target_submission_id IN (SELECT id FROM submissions WHERE task_id=?)"
+		args = append(args, q.ReviewSourceTaskID)
+	}
 	if q.MessageKind != "" {
 		if q.Kind != domain.ListMessages {
 			return p, problem(domain.ErrInvalidRequest, "message filter unsupported")

@@ -47,6 +47,7 @@ type AcceptTaskRequest struct {
 	TaskID                                 domain.TaskID
 	ExpectedRevision, ExpectedSpecRevision int64
 	SubmissionID                           domain.SubmissionID
+	ReviewSubmissionID                     domain.SubmissionID
 	AggregateRefs                          []domain.FixedRef
 	Override                               bool
 	Reason                                 string
@@ -227,19 +228,19 @@ func persistAction(r store.TxRepository, cmd domain.CommandContext, d domain.Tas
 	}
 	return appendTaskOutbox(r, v)
 }
-func actionChange(r store.TxRepository, cmd domain.CommandContext, d domain.TaskDocument, action, reason string, now time.Time) (domain.ChangeID, error) {
+func actionChange(r store.TxRepository, cmd domain.CommandContext, d domain.TaskDocument, action, reason string, now time.Time, refs ...domain.FixedRef) (domain.ChangeID, error) {
 	id, e := newID("CH-")
 	if e != nil {
 		return "", e
 	}
 	cid := domain.ChangeID(id)
-	e = r.AppendChange(domain.Change{ID: cid, PrincipalID: cmd.PrincipalID, Action: action, EntityType: taskDocType(d.Task), EntityID: string(d.Task.ID), BeforeRefs: []domain.FixedRef{{RevisionID: d.Task.CurrentRevisionID}}, Reason: reason, RequestSHA256: cmd.RequestSHA256, CreatedAt: now})
+	e = r.AppendChange(domain.Change{ID: cid, PrincipalID: cmd.PrincipalID, Action: action, EntityType: taskDocType(d.Task), EntityID: string(d.Task.ID), BeforeRefs: append([]domain.FixedRef{{RevisionID: d.Task.CurrentRevisionID}}, refs...), Reason: reason, RequestSHA256: cmd.RequestSHA256, CreatedAt: now})
 	return cid, e
 }
 func (s *Service) notifyStops(ctx context.Context, result TaskActionResult, err error) {
 	if err == nil && s.stopper != nil {
 		for _, id := range result.StopRunIDs {
-			_ = s.stopper.StopRun(ctx, id)
+			_ = s.stopper.StopRun(context.WithoutCancel(ctx), id)
 		}
 	}
 }
@@ -328,6 +329,9 @@ func (s *Service) SupplementTask(ctx context.Context, cmd domain.CommandContext,
 				return e
 			}
 			if !reflect.DeepEqual(prior, d) {
+				if e = stopTargetReviews(r, d.Task.ID, d.Task.ActiveSubmissionID, now); e != nil {
+					return e
+				}
 				d.Task.SpecRevision++
 				d.Task.ActiveSubmissionID = ""
 				if d.Task.BusinessState != domain.BusinessNeedsRevision {
@@ -428,20 +432,7 @@ func (s *Service) ReturnTask(ctx context.Context, cmd domain.CommandContext, req
 		if e = stopTask(r, d.Task.ID, now); e != nil {
 			return e
 		}
-		tasks, e := taskPages(r, domain.ListQuery{})
-		if e != nil {
-			return e
-		}
-		ids := map[domain.TaskID]bool{d.Task.ID: true}
-		for _, t := range tasks {
-			if t.Kind == domain.TaskKindReview && t.TargetSubmissionID == sub.ID && !t.BusinessState.IsTerminal() {
-				ids[t.ID] = true
-				if e = stopTask(r, t.ID, now); e != nil {
-					return e
-				}
-			}
-		}
-		if e = staleDrafts(r, ids, map[domain.SubmissionID]bool{sub.ID: true}, now); e != nil {
+		if e = stopTargetReviews(r, d.Task.ID, sub.ID, now); e != nil {
 			return e
 		}
 		return persistAction(r, cmd, d, cid, "return", body, joinRefs([]domain.FixedRef{{SubmissionID: sub.ID}}, req.message.refs), sub.MemberID, now)
@@ -456,6 +447,9 @@ func (s *Service) AcceptTask(ctx context.Context, cmd domain.CommandContext, req
 	cmd, err = actionExpected(cmd, req.TaskID, req.ExpectedRevision, req.ExpectedSpecRevision)
 	if err != nil {
 		return
+	}
+	if req.Override && strings.TrimSpace(req.Reason) == "" {
+		return result, invalid("override reason required")
 	}
 	refs := append([]domain.FixedRef{}, req.AggregateRefs...)
 	if req.SubmissionID != "" {
@@ -486,28 +480,57 @@ func (s *Service) AcceptTask(ctx context.Context, cmd domain.CommandContext, req
 			allowed = allowed || t.BusinessState == domain.BusinessPublished
 		default:
 			if t.BusinessState == domain.BusinessReviewing {
-				allowed = req.Override && strings.TrimSpace(req.Reason) != ""
+				allowed = req.Override
 			}
 		}
-		if !allowed {
+		// An explicitly supplied stale review is an input conflict even if
+		// the source currently requires a different acceptance action.
+		if !allowed && req.ReviewSubmissionID == "" {
 			return deliveryError(domain.ErrInvalidTransition, "acceptance state or override invalid")
 		}
+		var evidence []domain.FixedRef
 		switch t.Kind {
 		case domain.TaskKindExecution, domain.TaskKindReview:
-			if _, e = activeSubmission(r, t, req.SubmissionID); e != nil {
+			var target domain.Submission
+			if req.ReviewSubmissionID != "" {
+				target, e = activeSubmission(r, t, t.ActiveSubmissionID)
+				if hasCode(e, domain.ErrInvalidRequest) {
+					return deliveryError(domain.ErrInputChanged, "review source has no matching active submission")
+				}
+			} else {
+				target, e = activeSubmission(r, t, req.SubmissionID)
+			}
+			if e != nil {
 				return e
 			}
+			reviewID, e := acceptanceReview(r, t, target, req.ReviewSubmissionID)
+			if e != nil {
+				return e
+			}
+			if target.ID != req.SubmissionID {
+				return deliveryError(domain.ErrInputChanged, "acceptance submission changed")
+			}
+			if t.BusinessState == domain.BusinessAwaitingAcceptance && reviewID == "" && !req.Override {
+				return deliveryError(domain.ErrInvalidTransition, "current review evidence or explicit override required")
+			}
+			evidence = append(evidence, domain.FixedRef{SubmissionID: target.ID})
+			if reviewID != "" {
+				evidence = append(evidence, domain.FixedRef{SubmissionID: reviewID})
+			}
 		case domain.TaskKindAcceptance:
-			if req.SubmissionID != "" || req.AggregateRefs != nil && !equalRefSet(t.Inputs, req.AggregateRefs) {
+			if req.ReviewSubmissionID != "" || req.SubmissionID != "" || req.AggregateRefs != nil && !equalRefSet(t.Inputs, req.AggregateRefs) {
 				return invalid("acceptance requires exact fixed inputs")
 			}
 			if _, e = checkAcceptanceInputs(r, t); e != nil {
 				return e
 			}
 		case domain.TaskKindGroup:
-			if req.SubmissionID != "" || !equalRefSet(t.Inputs, req.AggregateRefs) {
+			if req.ReviewSubmissionID != "" || req.SubmissionID != "" || !equalRefSet(t.Inputs, req.AggregateRefs) {
 				return invalid("group requires the recorded aggregate references")
 			}
+		}
+		if !allowed {
+			return deliveryError(domain.ErrInvalidTransition, "acceptance state or override invalid")
 		}
 		if t.Kind == domain.TaskKindExecution || t.Kind == domain.TaskKindGroup {
 			aggregate, e := childAggregate(r, t)
@@ -522,8 +545,11 @@ func (s *Service) AcceptTask(ctx context.Context, cmd domain.CommandContext, req
 		reason := req.Reason
 		if req.Override {
 			reason = "override=true\n" + reason
+			if e = stopTargetReviews(r, t.ID, t.ActiveSubmissionID, now); e != nil {
+				return e
+			}
 		}
-		cid, e := actionChange(r, cmd, d, "accept", reason, now)
+		cid, e := actionChange(r, cmd, d, "accept", reason, now, evidence...)
 		if e != nil {
 			return e
 		}
@@ -531,6 +557,7 @@ func (s *Service) AcceptTask(ctx context.Context, cmd domain.CommandContext, req
 		return persistAction(r, cmd, d, cid, "accept", reason, nil, "", now)
 	})
 	result = restoredStops(result)
+	s.notifyStops(ctx, result, err)
 	return
 }
 func (s *Service) CancelTask(ctx context.Context, cmd domain.CommandContext, req CancelTaskRequest) (result CancelTaskResult, err error) {
@@ -597,6 +624,9 @@ func (s *Service) CancelTask(ctx context.Context, cmd domain.CommandContext, req
 				return e
 			}
 			d.Task.BusinessState = domain.BusinessCancelled
+			if e = stopTargetReviews(r, d.Task.ID, d.Task.ActiveSubmissionID, now); e != nil {
+				return e
+			}
 			d.Task.ActiveSubmissionID = ""
 			if e = persistAction(r, cmd, d, cid, "cancel", body, message.refs, d.Task.OwnerMemberID, now); e != nil {
 				return e

@@ -135,6 +135,12 @@ func untrustedContextFile(path, kind, id, body string) domain.ContextPackFile {
 func addSelectedContext(input domain.ContextPackInput, ref domain.FixedRef, addData func(string, string, string, string)) (string, error) {
 	switch {
 	case ref.RevisionID != "":
+		for _, item := range input.Submissions {
+			if item.Report.ID == ref.RevisionID && item.Submission.ReportRevisionID == ref.RevisionID && item.Report.HasVerifiedContextContent() {
+				// The accompanying submission reference includes this report.
+				return item.Report.ContentSHA256, nil
+			}
+		}
 		for _, doc := range input.ProjectDocs {
 			if doc.ID == ref.RevisionID && doc.DocType == domain.DocTypeProjectDoc && doc.Structured.ProjectDoc != nil && doc.DocID == doc.Structured.ProjectDoc.ID && doc.HasVerifiedContextContent() {
 				id := string(doc.ID)

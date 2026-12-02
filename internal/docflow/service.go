@@ -359,6 +359,7 @@ func publishTaskNode(r store.TxRepository, cmd domain.CommandContext, d domain.T
 	d.Task = domain.Task{
 		ID: t.ID, ProjectID: t.ProjectID, ParentTaskID: t.ParentTaskID, Kind: t.Kind, Title: t.Title,
 		DependsOn: t.DependsOn, FileScope: t.FileScope, Inputs: t.Inputs, TargetSubmissionID: t.TargetSubmissionID,
+		OwnerMemberID: t.OwnerMemberID, AppointmentRevisionID: t.AppointmentRevisionID,
 		CurrentRevisionID: domain.RevisionID(rid), CurrentRevision: 1, SpecRevision: 1,
 		BusinessState: domain.BusinessPublished, CreatedAt: now, UpdatedAt: now,
 	}

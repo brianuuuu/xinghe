@@ -84,6 +84,8 @@ func helper(mode string) {
 		}{args, string(b), cwd})
 	case "inquire_events":
 		runInquiryHelper()
+	case "review_copies":
+		runReviewHelper()
 	case "sleep":
 		for {
 			time.Sleep(time.Second)

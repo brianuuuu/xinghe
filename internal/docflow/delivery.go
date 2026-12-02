@@ -131,6 +131,10 @@ func (s *Service) SubmitCandidate(ctx context.Context, c domain.Candidate) (doma
 			return e
 		}
 		t := *a.Task
+		review := run.Purpose == domain.RunPurposeReview
+		if review != (t.Kind == domain.TaskKindReview) || review && len(t.FileScope) != 0 {
+			return deliveryError(domain.ErrInvalidSubmission, "review requires a review run and empty file scope")
+		}
 		if !a.Member.Enabled {
 			return deliveryError(domain.ErrLeaseLost, "member appointment changed")
 		}
@@ -157,7 +161,7 @@ func (s *Service) SubmitCandidate(ctx context.Context, c domain.Candidate) (doma
 		if !equalRefs(t.Inputs, c.InputRefs) || t.TargetSubmissionID != c.TargetSubmissionID || !reflect.DeepEqual(run.FilterPolicy, c.FilterPolicy) {
 			return deliveryError(domain.ErrInputChanged, "fixed baseline changed")
 		}
-		if (a.Binding != nil) != (c.FilterPolicy.Mode == "workdir") {
+		if (!review && a.Binding != nil) != (c.FilterPolicy.Mode == "workdir") {
 			return deliveryError(domain.ErrInputChanged, "directory mode changed")
 		}
 		if c.FilterPolicy.Mode == "workdir" {
@@ -187,7 +191,7 @@ func (s *Service) SubmitCandidate(ctx context.Context, c domain.Candidate) (doma
 		if e != nil {
 			return e
 		}
-		change := domain.Change{ID: domain.ChangeID(cid), PrincipalID: "runtime", Action: "submit_candidate", EntityType: domain.DocTypeTask, EntityID: string(c.TaskID), RequestSHA256: cmd.RequestSHA256, CreatedAt: now}
+		change := domain.Change{ID: domain.ChangeID(cid), PrincipalID: "runtime", Action: "submit_candidate", EntityType: taskDocType(t), EntityID: string(c.TaskID), RequestSHA256: cmd.RequestSHA256, CreatedAt: now}
 		if e = r.AppendChange(change); e != nil {
 			return e
 		}
@@ -200,6 +204,9 @@ func (s *Service) SubmitCandidate(ctx context.Context, c domain.Candidate) (doma
 			return e
 		}
 		if c.Outcome == domain.SubmissionOutcomeCompleted {
+			if e = stopReviews(r, t.ID, "", now); e != nil {
+				return e
+			}
 			t.ActiveSubmissionID = sub.ID
 			t.BusinessState = domain.BusinessSubmitted
 		}
@@ -219,6 +226,11 @@ func (s *Service) SubmitCandidate(ctx context.Context, c domain.Candidate) (doma
 		taskRev, e := updateDeliveryTask(r, t, string(summary), change.ID, now)
 		if e != nil {
 			return e
+		}
+		if review && c.Outcome == domain.SubmissionOutcomeCompleted {
+			if e = advanceReviewSource(r, cmd, t, sub, now); e != nil {
+				return e
+			}
 		}
 		msg := domain.Message{ID: domain.MessageID("MSG-" + sid), TaskID: c.TaskID, SenderType: domain.SenderTypeMember, SenderID: string(c.MemberID), TargetType: domain.TargetTypeAdmin, TargetID: "admin", Report: domain.ReportDeliver, Body: c.Summary, Refs: []domain.FixedRef{{SubmissionID: sub.ID}}, RunID: c.RunID, ChangeID: change.ID, CreatedAt: now}
 		if e = r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateMessage, Message: &msg}); e != nil {
@@ -257,7 +269,41 @@ func (s *Service) SubmitCandidate(ctx context.Context, c domain.Candidate) (doma
 		}
 		return nil
 	})
-	return result, s.auditRouting(ctx, "runtime", string(c.TaskID), c.RunID, e, false)
+	e = s.auditRouting(ctx, "runtime", string(c.TaskID), c.RunID, e, false)
+	s.notifyStops(ctx, TaskActionResult{CommitResult: result}, e)
+	return result, e
+}
+
+func advanceReviewSource(r store.TxRepository, cmd domain.CommandContext, review domain.Task, sub domain.Submission, now time.Time) error {
+	target, err := r.Submission(review.TargetSubmissionID)
+	if err != nil {
+		return err
+	}
+	if target.MemberID == sub.MemberID {
+		return deliveryError(domain.ErrInvalidSubmission, "reviewer cannot review own submission")
+	}
+	source, err := r.Task(target.TaskID)
+	if err != nil {
+		return err
+	}
+	if source.BusinessState != domain.BusinessReviewing {
+		return nil
+	}
+	valid, err := reviewEvidence(r, source, target, review, sub)
+	if err != nil || !valid {
+		return err
+	}
+	d, err := taskDocument(r, source)
+	if err != nil {
+		return err
+	}
+	cid, err := actionChange(r, cmd, d, "complete_review", "", now, domain.FixedRef{SubmissionID: target.ID}, domain.FixedRef{SubmissionID: sub.ID})
+	if err != nil {
+		return err
+	}
+	d.Task.BusinessState = domain.BusinessAwaitingAcceptance
+	d.Summary = strings.TrimSpace(d.Summary + "\n\nreview_submission_id: " + string(sub.ID))
+	return persistAction(r, cmd, d, cid, "complete_review", "", nil, "", now)
 }
 func updateDeliveryTask(r store.TxRepository, t domain.Task, summary string, cid domain.ChangeID, now time.Time) (domain.Revision, error) {
 	old, e := r.Revision(t.CurrentRevisionID)

@@ -49,12 +49,14 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	inquiry := run.Purpose == domain.RunPurposeInquire
+	review := run.Purpose == domain.RunPurposeReview
 	if x.closed || x.ContextBuilder == nil || (!inquiry && x.Submitter == nil) || x.OnHelpBlock == nil {
 		return handle, &LaunchError{Err: &domain.AppError{Code: domain.ErrNotReady}, NotStarted: true}
 	}
 	var task domain.Task
 	var member domain.Member
 	var binding *domain.ProjectBinding
+	var target domain.Submission
 	fence := domain.Fence{TaskID: run.TaskID, RunID: run.ID, MemberID: run.MemberID, TaskRevisionID: run.TaskRevisionID, SpecRevision: run.SpecRevision, AppointmentRevisionID: run.AppointmentRevisionID, LeaseEpoch: run.LeaseEpoch, ServiceGeneration: run.ServiceGeneration}
 	root := ""
 	defer func() {
@@ -65,9 +67,13 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 				if e != nil {
 					return e
 				}
-				if current.State == domain.RunStarting {
+				if current.State == domain.RunStarting || review && current.State == domain.RunStopping && current.ProcessIdentity == nil {
+					prior := current.State
 					now := time.Now().UTC()
 					current.State = domain.RunFailed
+					if prior == domain.RunStopping {
+						current.State = domain.RunExited
+					}
 					current.EndedAt = &now
 					var launchCause *domain.AppError
 					if errors.As(err, &launchCause) {
@@ -76,7 +82,7 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 					if e = r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &current}); e != nil {
 						return e
 					}
-					if inquiry || current.LastErrorCode == domain.ErrInputChanged {
+					if inquiry || review || current.LastErrorCode == domain.ErrInputChanged {
 						if e = releaseRunLease(r, current); e != nil {
 							return e
 						}
@@ -103,6 +109,15 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 		if run.Purpose == domain.RunPurposeExecute {
 			binding, e = r.ProjectBinding(task.ProjectID)
 		}
+		if review {
+			if task.Kind != domain.TaskKindReview || task.TargetSubmissionID == "" || len(task.FileScope) != 0 {
+				return contextBaselineError("invalid fixed review task", nil)
+			}
+			target, e = r.Submission(task.TargetSubmissionID)
+			if e != nil || target.Outcome != domain.SubmissionOutcomeCompleted || target.MemberID == run.MemberID {
+				return contextBaselineError("invalid fixed review target", e)
+			}
+		}
 		return e
 	})
 	if err != nil {
@@ -121,6 +136,16 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 	spec := domain.RunSpec{RunID: run.ID, Purpose: run.Purpose, Fence: fence, CLI: member.CLIConfig, DraftDir: paths.RootDir, ReadOnly: inquiry, ContextRefs: run.ContextRefs, ContextForbiddenValues: x.ContextForbiddenValues}
 	if _, err = MaterializeContextPack(ctx, x.Transactions, x.Objects, x.ContextBuilder, spec, paths, x.ContextBudget); err != nil {
 		return
+	}
+	var copies ReviewCopyPaths
+	if review {
+		copies, err = MaterializeReviewCopies(ctx, x.Objects, target, paths)
+		if err != nil {
+			return
+		}
+		if err = writeReviewCopyMetadata(paths, copies); err != nil {
+			return
+		}
 	}
 	spec.ContextForbiddenValues = nil
 	var excludes []string
@@ -189,6 +214,10 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 	}
 	prompt := fmt.Sprintf("Read %q, %q and %q. Follow the trusted instructions and use the manifest to locate fixed input files.\n",
 		filepath.ToSlash(filepath.Join(paths.InDir, "instructions.md")), filepath.ToSlash(filepath.Join(paths.InDir, "protocol.json")), filepath.ToSlash(filepath.Join(paths.InDir, "context_manifest.json")))
+	if review {
+		prompt += fmt.Sprintf("Read %q for the frozen manifest, read-only review copy, writable test copy and optional diff. Run tests only in the test copy when present, and put evidence for delivery in out/.\n",
+			filepath.ToSlash(filepath.Join(paths.InDir, "review_copies.json")))
+	}
 	handle, err = adapter.Start(ctx, spec, strings.NewReader(prompt))
 	if err != nil {
 		return
@@ -206,14 +235,20 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 		return r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &v, ExpectedRunState: domain.RunStarting})
 	})
 	if err != nil {
-		_, _ = x.Processes.StopTree(context.WithoutCancel(ctx), handle)
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		stopped, _ := x.Processes.StopTree(stopCtx, handle)
+		if review {
+			_ = x.finishReviewRun(context.WithoutCancel(ctx), spec, &handle, stopped, err)
+			_ = x.Processes.Forget(handle)
+		}
 		return
 	}
 	x.workers.Add(1)
-	go func() { defer x.workers.Done(); x.collect(ctx, spec, paths, handle, base) }()
+	go func() { defer x.workers.Done(); x.collect(ctx, spec, paths, handle, base, copies) }()
 	return
 }
-func (x *RunExecutor) collect(ctx context.Context, spec domain.RunSpec, paths RunDraftPaths, handle domain.ProcessHandle, base string) {
+func (x *RunExecutor) collect(ctx context.Context, spec domain.RunSpec, paths RunDraftPaths, handle domain.ProcessHandle, base string, copies ReviewCopyPaths) {
 	type completed struct {
 		out domain.CLIOutput
 		err error
@@ -282,12 +317,58 @@ func (x *RunExecutor) collect(ctx context.Context, spec domain.RunSpec, paths Ru
 				return e
 			})
 			if stopping {
+				if spec.Purpose == domain.RunPurposeReview {
+					_ = x.finishReviewRun(context.WithoutCancel(ctx), spec, nil, v.out.Stop, nil)
+				}
 				return
 			}
-			_, _ = CollectFinalResult(ctx, spec, paths, v.out, spec.Workdir, base, x.Objects, x.Transactions, x.Submitter)
+			if spec.Purpose == domain.RunPurposeReview && v.out.Stop.ConfirmedStopped {
+				if e := VerifyReviewCopyUnmodified(ctx, copies); e != nil {
+					e = invalidResult(e)
+					_ = collectorAudit(context.WithoutCancel(ctx), x.Transactions, spec, e, false)
+					_ = x.finishReviewRun(context.WithoutCancel(ctx), spec, nil, v.out.Stop, e)
+					return
+				}
+			}
+			_, e := CollectFinalResult(ctx, spec, paths, v.out, spec.Workdir, base, x.Objects, x.Transactions, x.Submitter)
+			if e != nil && spec.Purpose == domain.RunPurposeReview && v.out.Stop.ConfirmedStopped {
+				_ = x.finishReviewRun(context.WithoutCancel(ctx), spec, nil, v.out.Stop, e)
+			}
 			return
 		}
 	}
+}
+
+func (x *RunExecutor) finishReviewRun(ctx context.Context, spec domain.RunSpec, handle *domain.ProcessHandle, stop domain.StopResult, cause error) error {
+	_, err := x.Transactions.Transact(ctx, domain.CommandContext{}, func(r store.TxRepository) error {
+		run, err := r.Run(spec.RunID)
+		if err != nil || run.State.IsTerminal() || run.State == domain.RunUnknown {
+			return err
+		}
+		prior := run.State
+		if handle != nil {
+			run.ProcessIdentity = handle
+		}
+		run.State = domain.RunUnknown
+		if stop.ConfirmedStopped {
+			now := time.Now().UTC()
+			run.EndedAt, run.ExitCode = &now, stop.ExitCode
+			run.State = domain.RunExited
+			if run.StopRequestedAt == nil {
+				run.State = domain.RunFailed
+				run.LastErrorCode = domain.ErrInvalidSubmission
+				var app *domain.AppError
+				if errors.As(cause, &app) {
+					run.LastErrorCode = app.Code
+				}
+			}
+		}
+		if err = r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &run, ExpectedRunState: prior}); err != nil || !stop.ConfirmedStopped {
+			return err
+		}
+		return releaseRunLease(r, run)
+	})
+	return err
 }
 
 func (x *RunExecutor) finishInquiry(ctx context.Context, spec domain.RunSpec, exitCode *int, cause error) error {

@@ -108,9 +108,29 @@ func loadContextRecords(r store.ReadRepository, spec domain.RunSpec, input *doma
 		return nil, err
 	}
 	var artifacts []domain.ObjectRef
+	reportRefs := map[domain.RevisionID]bool{}
+	for _, ref := range refs {
+		if ref.SubmissionID == "" {
+			continue
+		}
+		sub, e := r.Submission(ref.SubmissionID)
+		if e != nil {
+			return nil, contextBaselineError("selected submission is unavailable", e)
+		}
+		report, e := loadContextRevision(r, sub.ReportRevisionID)
+		if e != nil {
+			return nil, e
+		}
+		input.Submissions = append(input.Submissions, domain.ContextPackSubmission{Submission: sub, Report: report})
+		reportRefs[report.ID] = true
+		for _, artifact := range sub.ArtifactRefs {
+			artifacts = append(artifacts, artifact.Object)
+		}
+	}
 	for _, ref := range refs {
 		switch {
 		case ref.RevisionID == run.TaskRevisionID, ref.RevisionID == run.AppointmentRevisionID, ref.RevisionID == appointment.RoleRevisionID:
+		case reportRefs[ref.RevisionID]:
 		case ref.RevisionID != "":
 			rev, e := loadContextRevision(r, ref.RevisionID)
 			if e != nil {
@@ -121,19 +141,6 @@ func loadContextRecords(r store.ReadRepository, spec domain.RunSpec, input *doma
 			}
 			input.ProjectDocs = append(input.ProjectDocs, rev)
 			for _, artifact := range rev.Structured.ProjectDoc.ArtifactRefs {
-				artifacts = append(artifacts, artifact.Object)
-			}
-		case ref.SubmissionID != "":
-			sub, e := r.Submission(ref.SubmissionID)
-			if e != nil {
-				return nil, contextBaselineError("selected submission is unavailable", e)
-			}
-			report, e := loadContextRevision(r, sub.ReportRevisionID)
-			if e != nil {
-				return nil, e
-			}
-			input.Submissions = append(input.Submissions, domain.ContextPackSubmission{Submission: sub, Report: report})
-			for _, artifact := range sub.ArtifactRefs {
 				artifacts = append(artifacts, artifact.Object)
 			}
 		case ref.ObjectHash != "":
@@ -197,6 +204,13 @@ func verifyContextObjects(ctx context.Context, objects store.ObjectStore, input 
 		sub := item.Submission
 		if sub.ID == target {
 			input.ReviewTarget = &domain.ContextPackReviewTarget{SubmissionID: target}
+			if input.Run.Purpose == domain.RunPurposeReview {
+				report := domain.ObjectRef{SHA256: item.Report.ContentSHA256, Size: int64(len(item.Report.RawMarkdown))}
+				size, err := readContextObject(ctx, objects, report, io.Discard)
+				if err != nil || size != report.Size {
+					return contextBaselineError("fixed review report object unavailable or size mismatch", err)
+				}
+			}
 		}
 		for _, hash := range []string{sub.BaseSnapshotHash, sub.ResultSnapshotHash, sub.PatchObjectHash} {
 			if hash == "" {
@@ -214,14 +228,9 @@ func verifyContextObjects(ctx context.Context, objects store.ObjectStore, input 
 			}
 		}
 		if sub.ID == target && sub.ResultSnapshotHash != "" {
-			var raw bytes.Buffer
-			size, err := readContextObject(ctx, objects, domain.ObjectRef{SHA256: sub.ResultSnapshotHash}, &raw)
+			snapshot, size, err := loadReviewManifest(ctx, objects, sub)
 			if err != nil {
-				return contextBaselineError("review frozen manifest unavailable", err)
-			}
-			var snapshot SnapshotManifest
-			if err := json.Unmarshal(raw.Bytes(), &snapshot); err != nil || snapshot.SchemaVersion != 1 || snapshot.PolicyHash != sub.FilterPolicy.PolicyHash || domain.ValidateSHA256Hex(snapshot.PolicyHash) != nil {
-				return contextBaselineError("invalid review frozen manifest", err)
+				return err
 			}
 			input.ReviewTarget.FrozenManifest = &domain.ContextPackFrozenManifest{SHA256: sub.ResultSnapshotHash, Size: size, EntryCount: len(snapshot.Entries)}
 		}

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -14,13 +15,42 @@ import (
 // ReferenceClosure collects immutable references in a single database snapshot.
 // Object bytes are verified separately, outside business write transactions.
 type ReferenceClosure struct {
-	Objects map[string]*int64
-	seen    map[domain.FixedRef]bool
+	Objects   map[string]*int64
+	seen      map[domain.FixedRef]bool
+	snapshots map[string]string
+	opaque    map[string]bool
 }
 
 func NewReferenceClosure() *ReferenceClosure {
-	return &ReferenceClosure{Objects: map[string]*int64{}, seen: map[domain.FixedRef]bool{}}
+	return &ReferenceClosure{Objects: map[string]*int64{}, seen: map[domain.FixedRef]bool{}, snapshots: map[string]string{}, opaque: map[string]bool{}}
 }
+
+// AddObject verifies an object as bytes, without treating its contents as references.
+func (c *ReferenceClosure) AddObject(ref domain.ObjectRef) error {
+	if ref.Size < 0 {
+		return integrity("invalid object size", nil)
+	}
+	if err := c.addHash(ref.SHA256, &ref.Size); err != nil {
+		return err
+	}
+	c.opaque[ref.SHA256] = true
+	return nil
+}
+
+func (c *ReferenceClosure) addHash(hash string, size *int64) error {
+	if err := domain.ValidateSHA256Hex(hash); err != nil {
+		return err
+	}
+	old := c.Objects[hash]
+	if old != nil && size != nil && *old != *size {
+		return integrity("conflicting object sizes", nil)
+	}
+	if old == nil {
+		c.Objects[hash] = size
+	}
+	return nil
+}
+
 func (c *ReferenceClosure) AddValue(v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -70,15 +100,8 @@ func (c *ReferenceClosure) addJSON(b []byte) error {
 					if h == "" {
 						continue
 					}
-					if e := domain.ValidateSHA256Hex(h); e != nil {
+					if e := c.addHash(h, size); e != nil {
 						return e
-					}
-					old, exists := c.Objects[h]
-					if exists && old != nil && size != nil && *old != *size {
-						return integrity("conflicting object sizes", nil)
-					}
-					if !exists || old == nil {
-						c.Objects[h] = size
 					}
 				default:
 					if e := walk(v); e != nil {
@@ -165,6 +188,16 @@ func (c *ReferenceClosure) Collect(r ReadRepository, refs []domain.FixedRef) err
 			if e = c.AddValue(v); e != nil {
 				return e
 			}
+			if v.FilterPolicy.PolicyHash != "" {
+				for _, h := range []string{v.BaseSnapshotHash, v.ResultSnapshotHash} {
+					if h != "" {
+						if policy, ok := c.snapshots[h]; ok && policy != v.FilterPolicy.PolicyHash {
+							return integrity("conflicting snapshot policies", nil)
+						}
+						c.snapshots[h] = v.FilterPolicy.PolicyHash
+					}
+				}
+			}
 			next := append([]domain.FixedRef{}, v.InputRefs...)
 			next = append(next, domain.FixedRef{RevisionID: v.ReportRevisionID}, domain.FixedRef{RevisionID: v.TaskRevisionID}, domain.FixedRef{RevisionID: v.AppointmentRevisionID})
 			if e = c.Collect(r, next); e != nil {
@@ -176,6 +209,43 @@ func (c *ReferenceClosure) Collect(r ReadRepository, refs []domain.FixedRef) err
 }
 func (c *ReferenceClosure) Verify(ctx context.Context, objects ObjectStore) error {
 	seen := map[string]bool{}
+	for h, policy := range c.snapshots {
+		var raw bytes.Buffer
+		size, err := verifyReferenceObject(ctx, objects, h, c.Objects[h], &raw)
+		if err != nil {
+			return err
+		}
+		var manifest struct {
+			SchemaVersion int    `json:"schema_version"`
+			PolicyHash    string `json:"policy_hash"`
+			Entries       []struct {
+				Type   string `json:"type"`
+				Path   string `json:"path"`
+				SHA256 string `json:"sha256"`
+				Size   int64  `json:"size"`
+			} `json:"entries"`
+		}
+		if err = json.Unmarshal(raw.Bytes(), &manifest); err != nil || manifest.SchemaVersion != 1 ||
+			manifest.PolicyHash != policy || domain.ValidateSHA256Hex(policy) != nil {
+			return integrity("invalid frozen snapshot manifest", err)
+		}
+		c.Objects[h] = &size
+		seen[h] = true
+		for _, entry := range manifest.Entries {
+			if err = domain.ValidateRelativeSafePath(entry.Path); err != nil {
+				return integrity("invalid frozen snapshot path", err)
+			}
+			if entry.Type == "directory" && entry.SHA256 == "" && entry.Size == 0 {
+				continue
+			}
+			if entry.Type != "file" || entry.Size < 0 || domain.ValidateSHA256Hex(entry.SHA256) != nil {
+				return integrity("invalid frozen snapshot entry", nil)
+			}
+			if err = c.AddObject(domain.ObjectRef{SHA256: entry.SHA256, Size: entry.Size}); err != nil {
+				return err
+			}
+		}
+	}
 	for {
 		pending := false
 		for h, size := range c.Objects {
@@ -183,32 +253,22 @@ func (c *ReferenceClosure) Verify(ctx context.Context, objects ObjectStore) erro
 				continue
 			}
 			pending = true
-			if objects == nil {
-				return problem(domain.ErrObjectMissing, "object store required")
+			var raw bytes.Buffer
+			var dst io.Writer = io.Discard
+			if !c.opaque[h] {
+				dst = &raw
 			}
-			f, e := objects.OpenVerified(ctx, domain.ObjectRef{SHA256: h})
+			actual, e := verifyReferenceObject(ctx, objects, h, size, dst)
 			if e != nil {
 				return e
-			}
-			b, e := io.ReadAll(f)
-			ce := f.Close()
-			if e != nil {
-				return e
-			}
-			if ce != nil {
-				return ce
-			}
-			if fmt.Sprintf("%x", sha256.Sum256(b)) != h || size != nil && int64(len(b)) != *size {
-				return integrity("object hash or size mismatch", nil)
 			}
 			seen[h] = true
-			if json.Valid(b) {
-				if e = c.addJSON(b); e != nil {
+			if json.Valid(raw.Bytes()) {
+				if e = c.addJSON(raw.Bytes()); e != nil {
 					return e
 				}
 			}
 			// Retain actual size, so recursive references cannot contradict it.
-			actual := int64(len(b))
 			if expected := c.Objects[h]; expected != nil && *expected != actual {
 				return integrity("recursive object size mismatch", nil)
 			}
@@ -218,4 +278,27 @@ func (c *ReferenceClosure) Verify(ctx context.Context, objects ObjectStore) erro
 			return nil
 		}
 	}
+}
+
+func verifyReferenceObject(ctx context.Context, objects ObjectStore, hash string, size *int64, dst io.Writer) (int64, error) {
+	if objects == nil {
+		return 0, problem(domain.ErrObjectMissing, "object store required")
+	}
+	f, err := objects.OpenVerified(ctx, domain.ObjectRef{SHA256: hash})
+	if err != nil {
+		return 0, err
+	}
+	digest := sha256.New()
+	n, err := io.Copy(io.MultiWriter(dst, digest), contextReader{ctx, f})
+	closeErr := f.Close()
+	if err != nil {
+		return 0, err
+	}
+	if closeErr != nil {
+		return 0, closeErr
+	}
+	if fmt.Sprintf("%x", digest.Sum(nil)) != hash || size != nil && n != *size {
+		return 0, integrity("object hash or size mismatch", nil)
+	}
+	return n, nil
 }

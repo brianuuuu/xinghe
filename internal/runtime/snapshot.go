@@ -60,7 +60,7 @@ func (r *guardedReader) Read(p []byte) (int, error) {
 	if r.ctx.Err() != nil {
 		return 0, snapshotError("snapshot cancelled or timed out")
 	}
-	if int64(len(p)) > r.remaining+1 {
+	if int64(len(p))-1 > r.remaining {
 		p = p[:r.remaining+1]
 	}
 	n, err := r.r.Read(p)

@@ -226,7 +226,16 @@ func p16Deliver(t *testing.T, f *fixture, rid string) string {
 	t.Helper()
 	ctx := context.Background()
 	var run domain.Run
-	e := f.b.DB.View(ctx, func(r store.ReadRepository) error { var e error; run, e = r.Run(domain.RunID(rid)); return e })
+	var task domain.Task
+	e := f.b.DB.View(ctx, func(r store.ReadRepository) error {
+		var e error
+		run, e = r.Run(domain.RunID(rid))
+		if e != nil {
+			return e
+		}
+		task, e = r.Task(run.TaskID)
+		return e
+	})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -242,7 +251,7 @@ func p16Deliver(t *testing.T, f *fixture, rid string) string {
 		t.Fatal(e)
 	}
 	zero := 0
-	v, e := f.s.cfg.Flow.SubmitCandidate(ctx, domain.Candidate{SchemaVersion: 1, RunID: run.ID, TaskID: run.TaskID, MemberID: run.MemberID, TaskRevisionID: run.TaskRevisionID, SpecRevision: run.SpecRevision, AppointmentRevisionID: run.AppointmentRevisionID, LeaseEpoch: run.LeaseEpoch, ServiceGeneration: run.ServiceGeneration, FilterPolicy: domain.FilterPolicy{Mode: "none"}, Outcome: domain.SubmissionOutcomeCompleted, Report: domain.ArtifactRef{Path: "report.md", Object: domain.ObjectRef{SHA256: h, Size: int64(len(report)), MediaType: "text/markdown"}}, Artifacts: []domain.ArtifactRef{{Path: "copy.md", Object: domain.ObjectRef{SHA256: h, Size: int64(len(report)), MediaType: "text/markdown"}}}, Summary: "done", ExitCode: &zero, ProcessTreeStopped: true})
+	v, e := f.s.cfg.Flow.SubmitCandidate(ctx, domain.Candidate{SchemaVersion: 1, RunID: run.ID, TaskID: run.TaskID, MemberID: run.MemberID, TaskRevisionID: run.TaskRevisionID, SpecRevision: run.SpecRevision, AppointmentRevisionID: run.AppointmentRevisionID, LeaseEpoch: run.LeaseEpoch, ServiceGeneration: run.ServiceGeneration, InputRefs: task.Inputs, TargetSubmissionID: task.TargetSubmissionID, FilterPolicy: domain.FilterPolicy{Mode: "none"}, Outcome: domain.SubmissionOutcomeCompleted, Report: domain.ArtifactRef{Path: "report.md", Object: domain.ObjectRef{SHA256: h, Size: int64(len(report)), MediaType: "text/markdown"}}, Artifacts: []domain.ArtifactRef{{Path: "copy.md", Object: domain.ObjectRef{SHA256: h, Size: int64(len(report)), MediaType: "text/markdown"}}}, Summary: "done", ExitCode: &zero, ProcessTreeStopped: true})
 	if e != nil {
 		t.Fatal(e)
 	}

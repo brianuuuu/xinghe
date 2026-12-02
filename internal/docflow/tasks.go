@@ -372,7 +372,7 @@ func childAggregate(r store.ReadRepository, t domain.Task) ([]domain.FixedRef, e
 	}
 	var refs []domain.FixedRef
 	for _, child := range children {
-		if child.BusinessState == domain.BusinessCancelled {
+		if child.BusinessState == domain.BusinessCancelled || t.Kind == domain.TaskKindExecution && child.Kind == domain.TaskKindReview {
 			continue
 		}
 		if child.ProjectID != t.ProjectID || child.BusinessState != domain.BusinessAccepted {

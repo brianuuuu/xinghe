@@ -191,7 +191,7 @@ func TestAcceptGates(t *testing.T) {
 			setActionState(t, db, c.TaskID, func(v *domain.Task) { v.BusinessState = state })
 			head := actionHead(t, s, c.TaskID)
 			req := acceptReq(head)
-			if state == domain.BusinessReviewing {
+			if state == domain.BusinessReviewing || state == domain.BusinessAwaitingAcceptance {
 				if _, e = s.AcceptTask(ctx, adminAction("no-override"), req); e == nil {
 					t.Fatal("implicit override")
 				}
@@ -203,7 +203,7 @@ func TestAcceptGates(t *testing.T) {
 			}
 			accepted, e := s.AcceptTask(ctx, adminAction("accept"), req)
 			require(t, e)
-			if state == domain.BusinessReviewing {
+			if state == domain.BusinessReviewing || state == domain.BusinessAwaitingAcceptance {
 				x, e := store.NewRevisionExporter(db, db.DataDir())
 				require(t, e)
 				_, e = x.SyncOnce(ctx, 1000)

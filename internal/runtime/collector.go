@@ -293,6 +293,9 @@ func CollectFinalResult(ctx context.Context, spec domain.RunSpec, draft RunDraft
 	if spec.Purpose == domain.RunPurposeInquire {
 		return result, &domain.AppError{Code: domain.ErrInvalidTransition, Message: "inquiry runs cannot deliver"}
 	}
+	if spec.Purpose == domain.RunPurposeReview && (spec.FilterPolicy.Mode != "none" || workdirRoot != "" || baseSnapshotHash != "") {
+		return result, invalidResult(fmt.Errorf("review delivery requires directory-free collection"))
+	}
 	defer func() {
 		if err != nil {
 			// A rejected execution may already have changed the workdir. Never

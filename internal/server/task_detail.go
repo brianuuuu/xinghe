@@ -62,6 +62,11 @@ func (s *Server) taskDetail(w http.ResponseWriter, r *http.Request, id domain.Ta
 			}
 			data["active_submission"] = wire(v)
 		}
+		reviews, e := docflow.TaskReviews(repo, t, "")
+		if e != nil {
+			return e
+		}
+		data["reviews"] = wire(reviews)
 		readiness, e = docflow.EvaluateTaskReadiness(repo, t)
 		return e
 	})
@@ -69,6 +74,31 @@ func (s *Server) taskDetail(w http.ResponseWriter, r *http.Request, id domain.Ta
 		data["readiness"] = taskReadinessDTO(s.cfg.Flow.VerifyReadinessInputs(r.Context(), readiness))
 	}
 	s.respond(w, r, 200, data, e)
+}
+
+func (s *Server) submissionDetail(w http.ResponseWriter, r *http.Request, id domain.SubmissionID) {
+	var data map[string]any
+	err := s.view(r, func(repo store.ReadRepository) error {
+		sub, err := repo.Submission(id)
+		if err != nil {
+			return err
+		}
+		task, err := repo.Task(sub.TaskID)
+		if err != nil {
+			return err
+		}
+		reviews, err := docflow.TaskReviews(repo, task, id)
+		if err != nil {
+			return err
+		}
+		data = wire(sub).(map[string]any)
+		data["reviews"] = wire(reviews)
+		if task.Kind == domain.TaskKindReview {
+			data["target_submission_id"] = task.TargetSubmissionID
+		}
+		return nil
+	})
+	s.respond(w, r, http.StatusOK, data, err)
 }
 
 func taskReadinessDTO(ready docflow.TaskReadiness) map[string]any {

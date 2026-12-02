@@ -54,6 +54,9 @@ func (s *Service) PublishTaskDraft(ctx context.Context, cmd domain.CommandContex
 			return e
 		}
 		d.Task.SpecRevision++
+		if e = stopTargetReviews(r, d.Task.ID, d.Task.ActiveSubmissionID, now); e != nil {
+			return e
+		}
 		d.Task.ActiveSubmissionID = ""
 		d.Task.BusinessState = domain.BusinessPublished
 		if e = stopTask(r, d.Task.ID, now); e != nil {

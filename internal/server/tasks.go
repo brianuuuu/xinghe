@@ -81,13 +81,7 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 		return true
 	}
 	if p[0] == "submissions" && len(p) == 2 && r.Method == "GET" {
-		var v domain.Submission
-		e := s.view(r, func(repo store.ReadRepository) error {
-			var e error
-			v, e = repo.Submission(domain.SubmissionID(p[1]))
-			return e
-		})
-		s.respond(w, r, 200, wire(v), e)
+		s.submissionDetail(w, r, domain.SubmissionID(p[1]))
 		return true
 	}
 	if p[0] != "tasks" || len(p) < 2 {
@@ -100,6 +94,17 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 	}
 	if len(p) == 2 && r.Method == "GET" {
 		s.taskDetail(w, r, id)
+		return true
+	}
+	if len(p) == 3 && p[2] == "review" && r.Method == http.MethodPost {
+		var b docflow.CreateReviewTaskRequest
+		if err := decodeWire(w, r, &b); err != nil {
+			s.respond(w, r, 0, nil, err)
+			return true
+		}
+		b.TaskID = id
+		result, err := s.cfg.Flow.CreateReviewTask(r.Context(), command(r, a, b), b)
+		s.respond(w, r, http.StatusCreated, wire(result), err)
 		return true
 	}
 	if len(p) == 3 && r.Method == "GET" {
@@ -132,6 +137,7 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 		ResolveBlock          bool
 		EvidenceRefs          []domain.FixedRef
 		SubmissionID          domain.SubmissionID
+		ReviewSubmissionID    domain.SubmissionID `json:",omitempty"`
 		Reason                string
 		RequiredChanges       string
 		AggregateRefs         []domain.FixedRef
@@ -162,6 +168,10 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 		}
 	}
 	if (b.Summarize || b.Summary != "") && action != "supplement" {
+		s.respond(w, r, 0, nil, failure(domain.ErrInvalidRequest))
+		return true
+	}
+	if b.ReviewSubmissionID != "" && action != "accept" {
 		s.respond(w, r, 0, nil, failure(domain.ErrInvalidRequest))
 		return true
 	}
@@ -236,7 +246,7 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 		v, err := s.cfg.Flow.ReturnTask(r.Context(), cmd, docflow.ReturnTaskRequest{TaskID: id, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, SubmissionID: b.SubmissionID, Reason: b.Reason, RequiredChanges: b.RequiredChanges})
 		result, e = v.CommitResult, err
 	case "accept":
-		v, err := s.cfg.Flow.AcceptTask(r.Context(), cmd, docflow.AcceptTaskRequest{TaskID: id, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, SubmissionID: b.SubmissionID, Reason: b.Reason, Override: b.Override, AggregateRefs: b.AggregateRefs})
+		v, err := s.cfg.Flow.AcceptTask(r.Context(), cmd, docflow.AcceptTaskRequest{TaskID: id, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, SubmissionID: b.SubmissionID, ReviewSubmissionID: b.ReviewSubmissionID, Reason: b.Reason, Override: b.Override, AggregateRefs: b.AggregateRefs})
 		result, e = v.CommitResult, err
 	case "cancel":
 		v, err := s.cfg.Flow.CancelTask(r.Context(), cmd, docflow.CancelTaskRequest{TaskID: id, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, Reason: b.Reason, CancelChildren: b.CancelChildren})
