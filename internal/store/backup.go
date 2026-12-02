@@ -171,14 +171,14 @@ func (m *BackupManager) CreateBackup(ctx context.Context, backupID, principalID,
 	manifest.VerifiedAt = timestamp()
 	manifest.ManifestHash = manifestDigest(manifest)
 	encoded, _ := json.MarshalIndent(manifest, "", "  ")
-	// Partial artifacts are retained. Publish completion only after verification.
+	// Publish the manifest before recording completion. Partial artifacts are retained.
 	if err = writeBackupFile(filepath.Join(dir, "manifest.pending"), encoded); err != nil {
 		return manifest, err
 	}
-	if err = m.finishAudit(backupID, principalID, "backup_completed", nil); err != nil {
+	if err = placeObject(filepath.Join(dir, "manifest.pending"), filepath.Join(dir, "manifest.json")); err != nil {
 		return manifest, err
 	}
-	if err = placeObject(filepath.Join(dir, "manifest.pending"), filepath.Join(dir, "manifest.json")); err != nil {
+	if err = m.finishAudit(backupID, principalID, "backup_completed", nil); err != nil {
 		return manifest, err
 	}
 	return
@@ -493,7 +493,12 @@ func (m *BackupManager) readManifest(id string) (BackupManifest, error) {
 	if !info.Mode().IsRegular() {
 		return v, integrity("invalid manifest file", nil)
 	}
-	b, err := os.ReadFile(path)
+	f, err := openObjectFile(context.Background(), path)
+	if err != nil {
+		return v, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(f)
 	if err != nil {
 		return v, err
 	}
