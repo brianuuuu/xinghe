@@ -72,7 +72,7 @@ xinghe/
 ├── internal/       # Go 核心业务模块（当前 go 1.26：domain / star / assistant / member / docflow / store / runtime / server）
 ├── web/            # React + TypeScript 桌面 Web 工作台前端（Vite）
 ├── templates/      # 角色、任命、任务与评审默认 Markdown 模板
-├── scripts/        # 辅助脚本（如环境检测脚本 check-env.ps1）
+├── scripts/        # 辅助与启停脚本（check-env.ps1、start.bat、stop.bat、xinghe-ctl.ps1）
 ├── docs/           # 需求文档、概要设计等项目文档，含唯一架构真相 `ARCHITECTURE.md`
 ├── prototype/      # 交互式 HTML 工作台原型
 ├── .xinghe/        # [gitignored] 本地运行期数据（runtime.sqlite、不可变对象、只读导出、草稿、日志与备份），严禁提交
@@ -86,8 +86,8 @@ xinghe/
 
 ## 7. 启停脚本
 
-- **目前尚未创建启停脚本**。
-- 后续统一放置于 `scripts/` 目录下，补齐后须同步更新本节说明；在此之前，请勿在文档、注释或回复中虚构不存在的启停脚本路径或命令。
+- **Windows 一键启动**：`scripts/start.bat`（调用同目录 `scripts/xinghe-ctl.ps1`；自动编译后端至 `.xinghe/bin/xinghe.exe` 并后台启动 Go 后端与 Vite 前端，默认监听 `http://127.0.0.1:8787` 与 `http://127.0.0.1:5173/`，记录进程身份与日志至 `.xinghe/pids/` 与 `.xinghe/logs/`，支持通过 `XINGHE_ADDR`、`XINGHE_DATA_DIR`、`XINGHE_WEB_PORT`、`XINGHE_GO_BIN` 覆盖默认值；重复执行幂等）。
+- **Windows 一键停止**：`scripts/stop.bat`（调用 `scripts/xinghe-ctl.ps1`；核验 `.xinghe/pids/*.pid` 中记录的 PID、启动时间与可执行路径后按进程树精准停止前端与后端，仅清理 `.pid` 文件，绝不删除 `.xinghe/` 内的数据库与运行期数据；重复执行幂等）。
 
 ---
 
