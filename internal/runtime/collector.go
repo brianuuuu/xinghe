@@ -317,6 +317,18 @@ func CollectFinalResult(ctx context.Context, spec domain.RunSpec, draft RunDraft
 	if err != nil {
 		return
 	}
+	var hashes []string
+	if err = tx.View(ctx, func(r store.ReadRepository) error {
+		var e error
+		hashes, e = r.AdminCredentialHashes()
+		return e
+	}); err != nil {
+		return
+	}
+	scrub := domain.KnownCredentialScrubber([]string{EnvCredentialValue(spec.CLI.CredentialRef)}, hashes)
+	if raw := string(cliOut.ResultJSON); scrub(raw) != raw {
+		return result, invalidResult(fmt.Errorf("result contains protected credentials"))
+	}
 	c, e := normalizeResult(ctx, spec, cliOut)
 	if e != nil {
 		return result, e
@@ -328,6 +340,9 @@ func CollectFinalResult(ctx context.Context, spec domain.RunSpec, draft RunDraft
 		}
 		if int64(len(raw)) != a.Object.Size || hashBytes(raw) != a.Object.SHA256 {
 			return result, invalidResult(fmt.Errorf("artifact hash or size mismatch"))
+		}
+		if content := string(raw); scrub(content) != content {
+			return result, invalidResult(fmt.Errorf("artifact contains protected credentials"))
 		}
 		if _, e = objects.PutVerified(ctx, bytes.NewReader(raw), domain.ObjectExpectation{SHA256: a.Object.SHA256, Size: a.Object.Size, MediaType: a.Object.MediaType}); e != nil {
 			return result, e

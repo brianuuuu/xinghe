@@ -36,7 +36,7 @@ function Unbind({ project, binding, close, done }: {
     </dl>
     <Form submit="批准解绑" danger action={async fields => {
       const reason = value(fields, 'reason').trim()
-      if (!reason || value(fields, 'version').trim() !== String(binding.version) || !fields.has('confirm')) {
+      if (!reason || !fields.has('confirm')) {
         throw new APIError('deletion_approval_required', 403)
       }
       await api(`/projects/${segment(project.id)}/binding`, 'DELETE', {
@@ -46,7 +46,6 @@ function Unbind({ project, binding, close, done }: {
       done()
     }}>
       <Field name="reason" required multi>解绑原因</Field>
-      <Field name="version" required>输入绑定版本号确认</Field>
       <Check name="confirm" required>批准解除此绑定</Check>
     </Form>
   </Dialog>

@@ -150,8 +150,13 @@ func TestP23GroupSummarizeAndAcceptHTTP(t *testing.T) {
 	summary := map[string]any{"summarize": true, "expected_revision": 1, "expected_spec_revision": 1, "summary": "group summary"}
 	expect(t, f.req(http.MethodPatch, path, jsonBody(summary), "no-aggregate", false, nil), 409, "input_changed")
 	refs := []map[string]any{{"revision_id": accepted["revision_id"]}}
+	delete(summary, "summarize")
 	summary["aggregate_refs"] = refs
-	v := data(t, f.req(http.MethodPatch, path, jsonBody(summary), "summarize", false, nil), 200)
+	v := data(t, f.req(http.MethodPost, path+"/summarize", jsonBody(summary), "summarize", false, nil), 200)
+	replay := data(t, f.req(http.MethodPost, path+"/summarize", jsonBody(summary), "summarize", false, nil), 200)
+	if !reflect.DeepEqual(v, replay) {
+		t.Fatal(v, replay)
+	}
 	after = data(t, f.req(http.MethodGet, path, "", "", false, nil), 200)
 	if after["business_state"] != "submitted" || v["current_revision"] != float64(2) || after["readiness"].(map[string]any)["acceptable"] != true {
 		t.Fatal(v, after)

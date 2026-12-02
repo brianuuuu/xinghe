@@ -179,6 +179,15 @@ func (s *Server) listRoute(w http.ResponseWriter, r *http.Request, q domain.List
 			}
 			count = &n
 		}
+		if q.Kind == domain.ListQuotaPools {
+			for i, pool := range p.QuotaPools {
+				reserved, err := repo.ReservedQuota(pool.ID)
+				if err != nil {
+					return err
+				}
+				items[i].(map[string]any)["reserved_estimate"] = reserved
+			}
+		}
 		if q.Kind == domain.ListProjects {
 			for i, project := range p.Projects {
 				m := items[i].(map[string]any)

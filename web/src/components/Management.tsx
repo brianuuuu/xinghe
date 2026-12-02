@@ -1,14 +1,18 @@
 import { useState } from 'react'
 import { api, segment } from '../lib/api'
 import { useAction, useGet, useList, type Refresh } from '../lib/hooks'
-import type { Appointment, Member, Probe, Revision, Role } from '../lib/types'
+import type { Appointment, Member, Probe, QuotaPool, Revision, Role } from '../lib/types'
 import { Badge, Check, Dialog, ErrorBox, Field, Form, lines, ReadStatus, value } from './common'
+import { AssistantPolicy } from './AssistantPolicy'
+import { QuotaBadge, QuotaPools } from './QuotaPools'
 
-function MemberEditor({ member, roles, done }: { member?: Member; roles: Role[]; done: () => void }) {
+function MemberEditor({ member, roles, pools, done }: { member?: Member; roles: Role[]; pools: QuotaPool[]; done: () => void }) {
+  const initial = member?.quota_pool_id ?? ''
+  const [pool, setPool] = useState(initial && !pools.some(item => item.id === initial) ? 'manual' : initial)
   return <Dialog title={member ? `编辑成员 · ${member.name}` : '新增成员'} onClose={done}>
     <Form submit={member ? '保存成员' : '创建成员'} action={async fields => {
       const config = {
-        name: value(fields, 'name'), default_role_id: value(fields, 'role'), quota_pool_id: value(fields, 'pool'),
+        name: value(fields, 'name'), default_role_id: value(fields, 'role'), quota_pool_id: pool === 'manual' ? value(fields, 'pool').trim() : pool,
         cli_config: {
           executable: value(fields, 'executable'), args: lines(value(fields, 'args')),
           credential_ref: value(fields, 'credential_ref'),
@@ -29,24 +33,30 @@ function MemberEditor({ member, roles, done }: { member?: Member; roles: Role[];
         <option value="">无</option>{roles.filter(role => !role.archived || role.id === member?.default_role_id).map(role =>
           <option key={role.id} value={role.id}>{role.name}</option>)}
       </select></label>
-      <Field name="pool" initial={member?.quota_pool_id}>额度池 ID（可选）</Field>
+      <label>共享额度池<select value={pool} onChange={event => setPool(event.target.value)}>
+        <option value="">无</option>
+        {pools.filter(item => !item.archived || item.id === initial).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        <option value="manual">手动输入 ID</option>
+      </select></label>
+      {pool === 'manual' && <Field name="pool" initial={initial}>额度池 ID</Field>}
+      <Check name="assistant" initial={member?.can_be_assistant}>允许担任助理</Check>
       <details>
         <summary>CLI 配置</summary>
         <Field name="executable" initial={member?.cli_config.executable}>可执行文件</Field>
         <Field name="args" initial={member?.cli_config.args?.join('\n')} multi>参数（每行一个）</Field>
         <Field name="credential_ref" initial={member?.cli_config.credential_ref} placeholder="env:VARIABLE">凭据引用</Field>
-        <Check name="assistant" initial={member?.can_be_assistant}>允许担任助理</Check>
       </details>
     </Form>
   </Dialog>
 }
 
-function MemberCard({ member, onEdit, refresh }: { member: Member; onEdit: () => void; refresh: Refresh }) {
+function MemberCard({ member, pool, onEdit, refresh }: { member: Member; pool?: QuotaPool; onEdit: () => void; refresh: Refresh }) {
   const action = useAction()
   const [probe, setProbe] = useState<Probe>()
   return <article className="panel-card stack">
     <div className="line"><strong>{member.name}</strong><Badge state={member.enabled ? 'enabled' : 'disabled'} /></div>
-    <span className="muted">{member.harness} · {member.model}{member.quota_pool_id ? ` · ${member.quota_pool_id}` : ''}</span>
+    <span className="muted">{member.harness} · {member.model}</span>
+    <div className="line"><small>{pool?.name || member.quota_pool_id || '未绑定额度池'}</small><QuotaBadge pool={pool} /></div>
     <div className="actions">
       <button type="button" disabled={action.busy} onClick={onEdit}>编辑</button>
       <button type="button" disabled={action.busy} onClick={() => void action.run(async () => {
@@ -135,18 +145,26 @@ function AppointmentEditor({ id, roles, members, close, refresh }: {
   </Dialog>
 }
 
-export function Management({ mode, epoch, refresh }: { mode: 'members' | 'roles'; epoch: number; refresh: Refresh }) {
+export function Management({ mode, epoch, refresh }: { mode: 'members' | 'roles' | 'pools' | 'assistant'; epoch: number; refresh: Refresh }) {
+  if (mode === 'pools') return <main><QuotaPools epoch={epoch} refresh={refresh} /></main>
+  if (mode === 'assistant') return <main><AssistantPolicy epoch={epoch} refresh={refresh} /></main>
+  return <MemberManagement mode={mode} epoch={epoch} refresh={refresh} />
+}
+
+function MemberManagement({ mode, epoch, refresh }: { mode: 'members' | 'roles'; epoch: number; refresh: Refresh }) {
   const [section, setSection] = useState<{ type: 'member'; member?: Member } | { type: 'role' | 'appointment'; id: string }>()
   const roles = useList<Role>('/roles', epoch)
   const members = useList<Member>('/members', epoch)
+  const pools = useList<QuotaPool>(mode === 'members' ? '/quota-pools' : '', epoch)
   const appointments = useList<Appointment>(mode === 'roles' ? '/appointments' : '', epoch)
   const close = () => setSection(undefined)
   return <main className="management">
     {mode === 'members' ? <section className="content-pane">
       <div className="section-head"><h1>共享成员</h1><button className="primary" onClick={() => setSection({ type: 'member' })}>＋ 新增成员</button></div>
-      <ReadStatus {...members} /><ReadStatus {...roles} />
+      <ReadStatus {...members} /><ReadStatus {...roles} /><ReadStatus {...pools} />
       {members.data?.length === 0 && <p className="muted">暂无成员</p>}
       <div className="cards">{members.data?.map(member => <MemberCard key={member.id} member={member} refresh={refresh}
+        pool={pools.data?.find(pool => pool.id === member.quota_pool_id)}
         onEdit={() => setSection({ type: 'member', member })} />)}</div>
     </section> : <>
       <section className="content-pane">
@@ -167,7 +185,7 @@ export function Management({ mode, epoch, refresh }: { mode: 'members' | 'roles'
         </button>)}</div>
       </section>
     </>}
-    {section?.type === 'member' && <MemberEditor member={section.member} roles={roles.data ?? []} done={() => { close(); refresh() }} />}
+    {section?.type === 'member' && <MemberEditor member={section.member} roles={roles.data ?? []} pools={pools.data ?? []} done={() => { close(); refresh() }} />}
     {section?.type === 'role' && <RoleEditor id={section.id} close={close} refresh={refresh} />}
     {section?.type === 'appointment' && <AppointmentEditor id={section.id} close={close} refresh={refresh} roles={roles.data ?? []} members={members.data ?? []} />}
   </main>

@@ -62,14 +62,56 @@ export type TaskRow = Task & { task_id: string; entity_type?: 'task' }
 export type TaskSpec = {
   title: string; goal: string; acceptance_criteria: string[] | null; assignment_reason: string
   file_scope: string[] | null; inputs: FixedRef[] | null; depends_on: string[] | null
+  presentation?: TaskPresentation
 }
+export type TaskPresentation = Record<string, unknown>
 export type Draft = {
   draft_id: string; task_id: string; project_id: string; base_revision_id: string; version: number
   status: 'editing' | 'published' | 'discarded'; raw_markdown: string
-  draft_json: Task & Pick<TaskSpec, 'goal' | 'acceptance_criteria' | 'assignment_reason'>
+  draft_json: Task & Pick<TaskSpec, 'goal' | 'acceptance_criteria' | 'assignment_reason' | 'presentation'>
   entity_type?: 'draft'; read_at_seq?: number
 }
-export type TaskDocument = Pick<TaskSpec, 'goal' | 'acceptance_criteria' | 'assignment_reason'> & { task: Task; summary: string }
+export type TaskDocument = Pick<TaskSpec, 'goal' | 'acceptance_criteria' | 'assignment_reason' | 'presentation'> & { task: Task; summary: string }
+export type AssistantPolicy = {
+  member_id: string | null; appointment_revision_id: string | null; level: 'L1'; version: number; updated_at: string
+}
+export type VersionExpectation = {
+  target?: string; version?: number; doc_type?: string; doc_id?: string; revision_id?: string
+  current_revision?: number; spec_revision?: number; submission_id?: string
+}
+export type Decision = {
+  id: string; decision_id: string; task_id: string; run_id: string; member_id: string; policy_version: number
+  kind: 'need_clarification' | 'action_proposal'; status: 'pending_confirm' | 'confirmed' | 'rejected' | 'stale'
+  action: string; intent?: string; questions: string[] | null; payload?: unknown; partial_fields?: unknown
+  answers?: Record<string, string>; base_refs: VersionExpectation[]; version: number
+  confirmed_change_id: string; created_at: string; resolved_at: string | null
+}
+export type QuotaPool = {
+  id: string; quota_pool_id: string; name: string; provider: string; kind: 'window' | 'budget'; unit: string
+  limit_value: number | null; used_value: number | null; measurement: 'unknown' | 'estimated' | 'calibrated' | 'reported'
+  reserved_estimate?: number
+  window_start: string | null; reset_at: string | null; calibrated_at: string | null; version: number; archived: boolean
+}
+export type UsageRecord = {
+  id: string; pool_id: string; member_id: string; run_id: string; cause_id: string
+  kind: 'estimate' | 'report' | 'calibration'; amount: number | null; unit: string
+  evidence: FixedRef[] | null; created_at: string
+}
+export type QuotaPoolDetail = {
+  pool: QuotaPool; usage_records: UsageRecord[] | null; reserved_estimate: number; observed_at: string | null
+  next_cursor: string; read_at_seq: number
+}
+export type Readiness = { assignable: boolean; summarizable: boolean; acceptable: boolean; reasons: string[] }
+export type TaskChild = Pick<TaskDetail, 'task_id' | 'project_id' | 'title' | 'business_state' | 'revision_id'
+  | 'current_revision' | 'spec_revision'> & {
+  parent_task_id: string; kind: TaskKind; depends_on: string[] | null; active_submission_id: string
+  presentation: TaskPresentation | null
+}
+export type TaskChildrenGraph = { tasks: TaskChild[]; edges: { from: string; to: string }[] | null; readiness: Record<string, Readiness> }
+export type TaskReviewSummary = {
+  review_task_id: string; target_submission_id: string; reviewer_id: string; business_state: BusinessState
+  review_submission_id?: string; outcome?: Outcome; current_target: boolean; valid: boolean
+}
 type Report = {
   task_id: string; run_id: string; outcome: Outcome; summary: string; artifacts: ArtifactRef[] | null
   checks: { name: string; status: string; evidence: string }[] | null
@@ -87,11 +129,16 @@ export type TaskDetail = {
   task_id: string; project_id: string; title: string; business_state: BusinessState; revision_id: string
   current_revision: number; spec_revision: number; task: Task; revision: Revision; children: TaskRow[]
   read_at_seq: number; latest_run: Run | null; active_run: Run | null; active_submission: Submission | null
-  readiness: { ready: boolean; reasons: string[] }
+  decisions: Decision[]; reviews: TaskReviewSummary[] | null; readiness: Readiness & { ready: boolean }
 }
 export type Message = {
   id: string; task_id: string; sender_type: string; sender_id: string; target_type: string; target_id: string
   directive: string; report: string; body: string; refs: FixedRef[] | null; run_id: string; change_id: string; created_at: string
+}
+export type InquirySummary = {
+  business_state: BusinessState; revision_id: string; current_revision: number; spec_revision: number
+  active_submission_id: string; clarification_pending: boolean; block_reason: string
+  latest_run_id: string; latest_run_state: RunState | ''; latest_progress: Message | null; text: string
 }
 type FilterPolicy = {
   engine_version: string; case_insensitive: boolean; root_identity: { path: string; device: string; file_id: string }
@@ -129,7 +176,9 @@ export type RevisionDiff = {
 export type StateCursor = { service_generation: number; read_at_seq: number }
 export type State = StateCursor & {
   projects: Project[]; tasks: TaskRow[]; drafts: Draft[]; members: Member[]
-  roles: Role[]; appointments: Appointment[]; runs: Run[]; counts: Partial<Record<BusinessState | 'pending', number>>
+  roles: Role[]; appointments: Appointment[]; runs: Run[]; assistant_policy: AssistantPolicy
+  decisions: Decision[]; quota_pools: QuotaPool[]
+  counts: Partial<Record<BusinessState | 'pending', number>> & { pending_decisions: number }
 }
 export type Event = {
   schema_version: 1; event_id: string; seq: number; service_generation: number; type: string

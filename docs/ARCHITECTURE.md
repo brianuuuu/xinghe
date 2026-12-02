@@ -476,6 +476,7 @@ Launcher / Workbench ──(HTTP JSON + 幂等键)──▶ server ──▶ doc
 | POST | /drafts/{id}/publish | 首次发布草稿 | 是 | expected_version、assign、可选 acceptance_node → task_id、R |
 | POST | /tasks/{id}/assign | 分配/返工后重派 | 是 | B、member_id、appointment_revision_id、unknown_quota_ack → R、run_id |
 | POST | /tasks/{id}/supplement | 补充/解除阻塞 | 是 | B、spec_patch/body、resolve_block、evidence_refs → R |
+| POST | /tasks/{id}/summarize | 汇总组任务的固定子任务交付 | 是 | B、summary、aggregate_refs → R |
 | POST | /tasks/{id}/return | 退回交付 | 是 | B、submission_id、reason、required_changes → R |
 | POST | /tasks/{id}/accept | 验收/显式越过评审 | 是 | B、submission_id 或 aggregate_refs、override、reason → R |
 | POST | /tasks/{id}/cancel | 取消并撤权 | 是 | B、reason、cancel_children ID+版本列表 → R、run_stop_status |
@@ -484,7 +485,7 @@ Launcher / Workbench ──(HTTP JSON + 幂等键)──▶ server ──▶ doc
 | GET | /tasks/{id}/messages | 协作流/频道/检索 | 否 | member_id、kind、q、before/after cursor → messages、next_cursor |
 | POST | /tasks/{id}/messages | 管理员发送结构化指令 | 是 | directive、target_member_id、body、refs、动作所需 B → message_id、R；同动作服务校验 |
 | GET | /decisions | 大厅/工作台待决策 | 否 | project_id、task_id、status → proposal、base_refs、version、count |
-| POST | /decisions | 手动草案或请求助理起草 | 是 | mode=manual/assistant、task_id 可选、intent/payload、base_refs → decision_id 或 draft_run_id |
+| POST | /decisions | 手动草案或请求助理起草 | 是 | mode=manual/assistant、task_id 可选、intent/payload、base_refs、assistant 模式可传固定引用 refs → decision_id 或 draft_run_id |
 | GET | /decisions/{id} | 候选详情 | 否 | → kind、payload、base_refs、version、status |
 | PATCH | /decisions/{id} | 编辑待确认方案/答澄清 | 是 | expected_version、payload/answers → 新 version、pending_confirm；重验 base_refs |
 | POST | /decisions/{id}/confirm | L1 确认并执行 | 是 | expected_version、base_refs、confirmation → R 或新草稿；need_clarification 只确认补充内容 |
@@ -494,7 +495,7 @@ Launcher / Workbench ──(HTTP JSON + 幂等键)──▶ server ──▶ doc
 | GET | /members/{id} | 成员详情/诊断 | 否 | → 配置摘要、Probe、用量历史、任务摘要 |
 | PATCH | /members/{id} | 配置/启停成员 | 是 | expected_version、name/pool/capabilities/enabled → version；拒绝修改 harness/model |
 | POST | /members/{id}/probe | 核验 CLI 能力 | 是 | expected_version → probe_id、capabilities/error；不执行业务任务 |
-| GET | /quota-pools | 共享池列表 | 否 | → unit、measurement、used/limit、reset_at、version |
+| GET | /quota-pools | 共享池列表 | 否 | → unit、measurement、used/limit、reserved_estimate、reset_at、version |
 | POST | /quota-pools | 创建共享池 | 是 | name、provider、kind、unit、limit/window → pool、version |
 | GET | /quota-pools/{id} | 池详情/用量历史 | 否 | → pool、usage_records、预留估算、观测时间 |
 | PATCH | /quota-pools/{id} | 修改池配置 | 是 | expected_version、name/limit/window/archived → version |

@@ -31,6 +31,7 @@ type CreateDecisionRequest struct {
 	PartialFields   json.RawMessage
 	Answers         map[string]string
 	BaseRefs        []domain.VersionExpectation
+	Refs            []domain.FixedRef
 	UnknownQuotaAck bool
 	QuotaEstimate   *float64
 }
@@ -239,6 +240,14 @@ func (s *Service) CreateDecision(ctx context.Context, cmd domain.CommandContext,
 	if req.Mode == "assistant" && (strings.TrimSpace(req.Intent) == "" || req.Action != "" || req.Kind != "" || req.Payload != nil || req.Questions != nil || req.PartialFields != nil || req.Answers != nil) {
 		return domain.CommitResult{}, invalid("assistant draft request requires an intent without candidate fields")
 	}
+	if len(req.Refs) != 0 {
+		if req.Mode != "assistant" {
+			return domain.CommitResult{}, invalid("fixed context references require assistant mode")
+		}
+		if err := s.verifyActionRefs(ctx, req.Refs); err != nil {
+			return domain.CommitResult{}, err
+		}
+	}
 	return s.transactions.Transact(ctx, cmd, func(r store.TxRepository) error {
 		if err := authorize(r, cmd); err != nil {
 			return err
@@ -335,6 +344,11 @@ func enqueueAssistantDraft(r store.TxRepository, cmd domain.CommandContext, p do
 		}
 		if ref.DocID == string(run.TaskID) {
 			run.TaskRevisionID, run.SpecRevision = ref.RevisionID, ref.SpecRevision
+		}
+	}
+	for _, ref := range req.Refs {
+		if !slices.Contains(run.ContextRefs, ref) {
+			run.ContextRefs = append(run.ContextRefs, ref)
 		}
 	}
 	if err = r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &run}); err != nil {

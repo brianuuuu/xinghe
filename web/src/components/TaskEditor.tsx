@@ -1,12 +1,15 @@
 import { useState } from 'react'
 import { api, APIError, segment } from '../lib/api'
 import { useAction, type Refresh } from '../lib/hooks'
-import type { Draft, Published, TaskDetail, TaskSpec } from '../lib/types'
-import { ErrorBox, Field, lines, parseRefs, refText, value } from './common'
+import { uniqueRefs } from '../lib/composer'
+import type { Draft, Published, TaskDetail, TaskRow, TaskSpec } from '../lib/types'
+import { Check, ErrorBox, Field, lines, parseRefs, refText, value } from './common'
+import { assignmentFields, OptionalAssignment } from './Assignment'
 
-export function TaskEditor({ project, draft, task, refresh, onPublish, onSaved, onDiscard }: {
-  project: string; draft?: Draft; task?: TaskDetail; refresh: Refresh
+export function TaskEditor({ project, draft, task, epoch, refresh, onPublish, onSaved, onDiscard, tasks = [] }: {
+  project: string; draft?: Draft; task?: TaskDetail; epoch: number; refresh: Refresh
   onPublish: (id: string) => void; onSaved?: (id: string) => void; onDiscard?: () => void
+  tasks?: TaskRow[]
 }) {
   const initial = task?.revision.structured.task
   const savedSpec = draft?.draft_json
@@ -16,6 +19,7 @@ export function TaskEditor({ project, draft, task, refresh, onPublish, onSaved, 
   })[0]
   const { busy, error, run } = useAction()
   const stale = Boolean(task && (draft?.base_revision_id ?? baseline?.revisionId) !== task.revision_id)
+  const sources = task?.task.kind === 'acceptance' ? tasks.filter(item => task.task.depends_on?.includes(item.task_id) && item.active_submission_id) : []
   async function save(spec: TaskSpec, raw_markdown: string) {
     const result = saved
       ? await api<NonNullable<typeof saved>>(`/drafts/${segment(saved.draft_id)}`, 'PATCH', {
@@ -39,16 +43,22 @@ export function TaskEditor({ project, draft, task, refresh, onPublish, onSaved, 
       const spec: TaskSpec = {
         title: value(fields, 'title').trim(), goal: value(fields, 'goal').trim(),
         acceptance_criteria: lines(value(fields, 'criteria')), file_scope: lines(value(fields, 'scope')),
-        assignment_reason: value(fields, 'why'), inputs: parseRefs(value(fields, 'inputs')),
+        assignment_reason: value(fields, 'why'), inputs: uniqueRefs([
+          ...parseRefs(value(fields, 'inputs')), ...fields.getAll('source').map(id => ({ submission_id: String(id) })),
+        ]),
         depends_on: lines(value(fields, 'depends')),
+        presentation: savedSpec?.presentation ?? initial?.presentation,
       }
       if (publish && (!spec.title || !spec.goal || !spec.acceptance_criteria?.length)) {
         throw new Error('发布需要标题、目标和至少一条验收标准。')
       }
       if (publish && stale) throw new APIError('version_conflict', 409)
       const raw_markdown = value(fields, 'raw')
+      const assign = fields.has('assign')
+      const assignment = assign ? assignmentFields(fields) : undefined
+      const acceptance_node = fields.has('acceptance')
       if (publish && !saved && !task) {
-        const result = await api<Published>('/tasks', 'POST', { project_id: project, spec, assign: false, raw_markdown })
+        const result = await api<Published>('/tasks', 'POST', { project_id: project, spec, assign, assignment, acceptance_node, raw_markdown })
         refresh()
         onPublish(result.task_id)
         return
@@ -60,13 +70,13 @@ export function TaskEditor({ project, draft, task, refresh, onPublish, onSaved, 
       }
       if (task && baseline) {
         await api(`/tasks/${segment(task.task_id)}/publish`, 'POST', {
-          draft_id: current.draft_id, draft_version: current.version, assign: false,
+          draft_id: current.draft_id, draft_version: current.version, assign, assignment,
           expected_revision: baseline.expected_revision, expected_spec_revision: baseline.expected_spec_revision,
         })
         onPublish(task.task_id)
       } else {
         const result = await api<Published>(`/drafts/${segment(current.draft_id)}/publish`, 'POST', {
-          expected_version: current.version, assign: false,
+          expected_version: current.version, assign, assignment, acceptance_node,
         })
         onPublish(result.task_id)
       }
@@ -77,6 +87,9 @@ export function TaskEditor({ project, draft, task, refresh, onPublish, onSaved, 
       <Field name="title" initial={savedSpec?.title ?? initial?.task.title}>标题</Field>
       <Field name="goal" initial={savedSpec?.goal ?? initial?.goal} multi>目标</Field>
       <Field name="criteria" initial={(savedSpec ? savedSpec.acceptance_criteria : initial?.acceptance_criteria)?.join('\n')} multi>验收标准（每行一条）</Field>
+      {sources.length > 0 && <label>固定前置交付<select name="source" multiple>
+        {sources.map(source => <option key={source.task_id} value={source.active_submission_id}>{source.title} · {source.active_submission_id}</option>)}
+      </select></label>}
       <details>
         <summary>范围与引用</summary>
         <Field name="scope" initial={(savedSpec ? savedSpec.file_scope : initial?.task.file_scope)?.join('\n')} multi>文件范围（每行一条）</Field>
@@ -85,9 +98,11 @@ export function TaskEditor({ project, draft, task, refresh, onPublish, onSaved, 
         <Field name="inputs" initial={(savedSpec ? savedSpec.inputs : initial?.task.inputs)?.map(refText).join('\n')} multi>固定输入 ID 或 SHA-256（每行一条）</Field>
         <Field name="raw" initial={draft?.raw_markdown} multi>Markdown 草稿笔记</Field>
       </details>
+      {!task && !savedSpec?.parent_task_id && <Check name="acceptance">附带管理员验收节点</Check>}
+      {(!task || task.readiness.assignable) && <OptionalAssignment epoch={epoch} />}
       <ErrorBox error={error || (stale ? '草稿基线已变化（version_conflict）' : '')} />
       <div className="actions">
-        <button value="save">{busy ? '提交中…' : '保存草稿'}</button>
+        <button value="save" formNoValidate>{busy ? '提交中…' : '保存草稿'}</button>
         <button value="publish" className="primary" disabled={stale}>发布任务</button>
         {saved && onDiscard && <button type="button" className="danger" onClick={() => void run(async () => {
           await api(`/drafts/${segment(saved.draft_id)}`, 'DELETE', { expected_version: saved.version })

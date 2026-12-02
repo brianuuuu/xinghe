@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +53,10 @@ type draftContextDocument struct {
 	Type         domain.DocType      `json:"doc_type"`
 	Markdown     string              `json:"markdown"`
 }
+type draftContextObject struct {
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+}
 
 func (x *RunExecutor) materializeDraftRequest(ctx context.Context, run domain.Run, paths RunDraftPaths) error {
 	if run.DraftRequest == nil {
@@ -58,12 +64,19 @@ func (x *RunExecutor) materializeDraftRequest(ctx context.Context, run domain.Ru
 	}
 	var documents []draftContextDocument
 	var hashes []string
+	var credential string
+	var objects []draftContextObject
 	err := x.Transactions.View(ctx, func(r store.ReadRepository) error {
 		var err error
 		hashes, err = r.AdminCredentialHashes()
 		if err != nil {
 			return err
 		}
+		authority, err := r.Authority(domain.AuthorityQuery{MemberID: run.MemberID})
+		if err != nil {
+			return err
+		}
+		credential = EnvCredentialValue(authority.Member.CLIConfig.CredentialRef)
 		appointment, err := loadContextRevision(r, run.AppointmentRevisionID)
 		if err != nil {
 			return err
@@ -73,6 +86,10 @@ func (x *RunExecutor) materializeDraftRequest(ctx context.Context, run domain.Ru
 		}
 		refs := append([]domain.FixedRef{{RevisionID: appointment.ID}, {RevisionID: appointment.Structured.Appointment.RoleRevisionID}}, run.ContextRefs...)
 		for _, ref := range refs {
+			if ref.ObjectHash != "" {
+				objects = append(objects, draftContextObject{SHA256: ref.ObjectHash})
+				continue
+			}
 			if ref.SubmissionID != "" {
 				sub, err := r.Submission(ref.SubmissionID)
 				if err != nil {
@@ -91,7 +108,14 @@ func (x *RunExecutor) materializeDraftRequest(ctx context.Context, run domain.Ru
 	if err != nil {
 		return err
 	}
-	scrub := domain.ContextCredentialScrubber(contextForbiddenValues(x.ContextForbiddenValues), hashes)
+	for i := range objects {
+		size, err := readContextObject(ctx, x.Objects, domain.ObjectRef{SHA256: objects[i].SHA256}, io.Discard)
+		if err != nil {
+			return contextBaselineError("draft context object unavailable", err)
+		}
+		objects[i].Size = size
+	}
+	scrub := domain.ContextCredentialScrubber(contextForbiddenValues(append(slices.Clone(x.ContextForbiddenValues), credential)), hashes)
 	for i := range documents {
 		documents[i].Markdown = scrub(documents[i].Markdown)
 	}
@@ -106,6 +130,9 @@ func (x *RunExecutor) materializeDraftRequest(ctx context.Context, run domain.Ru
 	}
 	protocol := map[string]any{"instructions": draftInstructions, "intent": scrub(run.DraftRequest.Intent), "task_id": run.TaskID,
 		"run_id": run.ID, "policy_version": run.PolicyVersion, "base_refs": refs, "documents": documents}
+	if len(objects) > 0 {
+		protocol["objects"] = objects
+	}
 	data, err := json.Marshal(protocol)
 	if err != nil {
 		return err

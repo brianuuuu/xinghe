@@ -5,6 +5,7 @@ import { openTask, workbench } from '../lib/router'
 import type { Draft, ProjectSummary, TaskRow, TaskView } from '../lib/types'
 import { Badge, Dialog, ReadStatus } from '../components/common'
 import { Management } from '../components/Management'
+import { MoveProject } from '../components/MoveProject'
 import { NewProject, ProjectSettings } from '../components/ProjectSettings'
 import { TaskEditor } from '../components/TaskEditor'
 
@@ -75,16 +76,17 @@ function Projects({ projects, epoch, refresh, pending }: {
       <ReadStatus {...tasks} />
       {tasks.data?.length === 0 && <p className="empty">暂无任务</p>}
       {Boolean(tasks.data?.length) && <div className="task-table">
-        <div className="task-row table-head"><span>任务</span><span>项目</span><span>状态</span><span>版本</span></div>
+        <div className="task-row table-head"><span>任务</span><span>项目</span><span>状态</span><span>版本</span><span>操作</span></div>
         {tasks.data?.map(item => {
           const draft = 'draft_id' in item
           const title = draft ? item.draft_json.title || '未命名草稿' : item.title
-          return <a key={draft ? item.draft_id : item.task_id} className="task-row"
-            href={workbench(item.project_id, item.task_id, draft ? item.draft_id : '')}>
-            <strong>{title}</strong><span>{projects.data?.find(project => project.id === item.project_id)?.name || item.project_id}</span>
+          return <div key={draft ? item.draft_id : item.task_id} className="task-row">
+            <a href={workbench(item.project_id, item.task_id, draft ? item.draft_id : '')}><strong>{title}</strong></a>
+            <span>{projects.data?.find(project => project.id === item.project_id)?.name || item.project_id}</span>
             <Badge state={draft ? item.status : item.business_state} />
             <small>v{draft ? item.version : item.spec_revision}</small>
-          </a>
+            <div className="row-action"><MoveProject item={item} projects={projects.data ?? []} onMoved={refresh} /></div>
+          </div>
         })}
       </div>}
     </section>
@@ -95,7 +97,7 @@ function Projects({ projects, epoch, refresh, pending }: {
       <label>所属项目<select value={target} onChange={event => setTarget(event.target.value)}>
         {projects.data?.filter(project => !project.archived).map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
       </select></label>
-      <TaskEditor key={target} project={target} refresh={refresh}
+      <TaskEditor key={target} project={target} epoch={epoch} refresh={refresh}
         onSaved={id => { setCreateTask(false); openTask(target, '', id) }}
         onPublish={id => { setCreateTask(false); openTask(target, id) }} />
     </Dialog>}
@@ -103,11 +105,13 @@ function Projects({ projects, epoch, refresh, pending }: {
 }
 
 export default function Launcher(props: Parameters<typeof Projects>[0]) {
-  const [tab, setTab] = useState<'projects' | 'members' | 'roles'>('projects')
+  const [tab, setTab] = useState<'projects' | 'members' | 'roles' | 'pools' | 'assistant'>('projects')
   return <>
     <nav className="launcher-tabs tabs" aria-label="大厅导航">
       <button aria-pressed={tab === 'projects'} onClick={() => setTab('projects')}>项目与任务</button>
       <button aria-pressed={tab === 'members'} onClick={() => setTab('members')}>共享成员</button>
+      <button aria-pressed={tab === 'pools'} onClick={() => setTab('pools')}>共享额度池</button>
+      <button aria-pressed={tab === 'assistant'} onClick={() => setTab('assistant')}>助理策略</button>
       <button aria-pressed={tab === 'roles'} onClick={() => setTab('roles')}>角色与任命</button>
     </nav>
     {tab === 'projects' ? <Projects {...props} /> : <Management key={tab} mode={tab} epoch={props.epoch} refresh={props.refresh} />}

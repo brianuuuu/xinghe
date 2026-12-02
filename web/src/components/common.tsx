@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react'
 import { downloadArtifact, artifactDownloadUrl } from '../lib/api'
+import { refText } from '../lib/composer'
 import { useAction, useMarkdown } from '../lib/hooks'
 import { renderMarkdown } from '../lib/sanitize'
 import type { FixedRef } from '../lib/types'
@@ -13,7 +14,11 @@ const labels: Record<string, string> = {
   assign: '分配', inquire_static: '静态询问', inquire_wake: '唤醒询问', supplement: '补充', return: '退回',
   cancel: '取消', deliver: '交付', report: '进展', help_block: '阻塞', accept: '验收',
   missing: '缺失', degraded: '降级', terminal: '任务已结束', active_run: '存在活动运行', dependency_pending: '等待前置任务',
+  pending_confirm: '待确认', confirmed: '已确认', rejected: '已拒绝', stale: '基线已变更',
+  estimate: '估算', calibration: '校准', current_target: '当前交付', historical_target: '历史交付', invalid_review: '待有效评审',
+  children_pending: '子任务待验收', admin_only: '管理员节点', fixed_inputs_required: '缺少固定输入',
 }
+export { parseRefs, refText } from '../lib/composer'
 export const label = (value: string) => Object.hasOwn(labels, value) ? labels[value] : value
 export const date = (value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false })
 export const lines = (value: string) => value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
@@ -23,7 +28,7 @@ export function Badge({ state }: { state: string }) {
   return <span className="badge" data-state={state}>{label(state)}</span>
 }
 export function ErrorBox({ error, retry }: { error?: string; retry?: () => void }) {
-  return error ? <div className="error" role="alert">{error}{retry && <button onClick={retry}>重试</button>}</div> : null
+  return error ? <div className="error" role="alert">{error}{retry && <button type="button" onClick={retry}>重试</button>}</div> : null
 }
 export function ReadStatus({ error, loading, retry }: { error?: string; loading: boolean; retry: () => void }) {
   return error ? <ErrorBox error={error} retry={retry} /> : loading ? <p className="muted" role="status">加载中…</p> : null
@@ -40,7 +45,11 @@ export function Dialog({ title, onClose, children, drawer = false }: {
   }, [])
   return <dialog ref={ref} className={drawer ? 'drawer' : 'modal'} aria-labelledby={id}
     onCancel={event => { event.preventDefault(); onClose() }}
-    onClick={event => { if (event.target === event.currentTarget) onClose() }}>
+    onClick={event => {
+      if (event.target !== event.currentTarget) return
+      const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect()
+      if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) onClose()
+    }}>
     <section className="dialog-content">
       <div className="section-head"><h2 id={id}>{title}</h2><button type="button" onClick={onClose} aria-label="关闭">×</button></div>
       {children}
@@ -98,14 +107,6 @@ export function ArtifactLinks({ artifacts, context }: {
     </li>)}</ul>
   </>
 }
-export function parseRefs(input: string): FixedRef[] {
-  return lines(input).map(ref => {
-    if (/^[a-f0-9]{64}$/.test(ref)) return { object_hash: ref }
-    if (ref.startsWith('S-') || ref.startsWith('SUB-')) return { submission_id: ref }
-    return { revision_id: ref }
-  })
-}
-export const refText = (ref: FixedRef) => ref.revision_id || ref.submission_id || ref.object_hash || ''
 export function Refs({ list }: { list?: FixedRef[] | null }) {
   return <ul className="refs">{list?.map((ref, index) => <li key={index}><code>{refText(ref)}</code></li>)}</ul>
 }

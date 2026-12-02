@@ -7,6 +7,7 @@ import { readRoute, workbench } from './lib/router'
 import type { ProjectSummary, Session, State } from './lib/types'
 import { ErrorBox } from './components/common'
 import { Jobs, knownExports, rememberExports } from './components/Jobs'
+import { DecisionDrawer } from './components/Decisions'
 import Launcher from './pages/Launcher'
 import Workbench from './pages/Workbench'
 import './styles/theme.css'
@@ -50,6 +51,7 @@ function SignedIn({ picker, onLogout }: { picker: ReactNode; onLogout: () => voi
   const [error, setError] = useState('')
   const latestRead = useRef(0)
   const [jobs, setJobs] = useState(false)
+  const [decisions, setDecisions] = useState(false)
   const [exports, setExports] = useState(knownExports)
   const action = useAction()
   const [request, setRequest] = useState(0)
@@ -121,14 +123,16 @@ function SignedIn({ picker, onLogout }: { picker: ReactNode; onLogout: () => voi
       <span className="connection" data-connection={connection} role="status">
         {connection === 'connected' ? '实时连接' : connection === 'connecting' ? '连接中' : '正在重连'}
       </span>
+      <button className="line" onClick={() => setDecisions(true)}>待决策 <span className="count">{snapshot?.counts.pending_decisions ?? 0}</span></button>
       <button onClick={() => setJobs(true)}>备份 / 导出</button>
       <button disabled={action.busy} onClick={() => void action.run(async () => { await logout(); onLogout() })}>登出</button>
     </Topbar>
     <ErrorBox error={readError} retry={error ? refresh : undefined} />
     <ErrorBox error={projects.error} retry={projects.retry} />
     {snapshot && (route.page === 'workbench'
-      ? <Workbench route={route} projects={projects} epoch={epoch} refresh={refresh} />
+      ? <Workbench key={route.project || 'P-inbox'} route={route} projects={projects} epoch={epoch} refresh={refresh} policy={snapshot.assistant_policy} />
       : <Launcher projects={projects} epoch={epoch} refresh={refresh} pending={snapshot.counts.pending ?? 0} />)}
+    {decisions && <DecisionDrawer epoch={epoch} refresh={refresh} close={() => setDecisions(false)} />}
     {jobs && <Jobs project={route.project} projects={projects.data ?? snapshot?.projects ?? []} epoch={epoch} exports={exports}
       addExport={id => {
         const ids = [id, ...exports.filter(value => value !== id)]

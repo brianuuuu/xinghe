@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { api, errorLabel, query, saveDownload, segment, uploadArtifact } from '../lib/api'
 import { useAction, useGet, useList, useMarkdown, type Refresh } from '../lib/hooks'
-import { openTask } from '../lib/router'
-import type { Draft, Logs, LogStream, ObjectRef, Revision, RevisionDiff, Run, RunDetail, Submission, TaskDetail } from '../lib/types'
-import { ArtifactLinks, Badge, date, ErrorBox, Field, Form, Markdown, parseRefs, ReadStatus, RevisionPreview, value } from './common'
+import { openTask, workbench } from '../lib/router'
+import type { Draft, Logs, LogStream, Member, ObjectRef, Revision, RevisionDiff, Run, RunDetail, Submission, TaskDetail, TaskRow } from '../lib/types'
+import { ArtifactLinks, Badge, date, Dialog, ErrorBox, Field, Form, Markdown, parseRefs, ReadStatus, RevisionPreview, value } from './common'
 import { TaskEditor } from './TaskEditor'
 
 function RevisionCompare({ revisions, current }: { revisions: Revision[]; current: string }) {
@@ -26,8 +26,32 @@ function RevisionCompare({ revisions, current }: { revisions: Revision[]; curren
   </section>
 }
 
-export function TaskDocuments({ task, epoch, refresh, draft, archived, onDone }: {
-  task: TaskDetail; epoch: number; refresh: Refresh; draft?: Draft; archived: boolean; onDone: () => void
+function AppointmentLink({ task }: { task: TaskDetail }) {
+  const [preview, setPreview] = useState('')
+  const id = task.task.appointment_revision_id
+  return id ? <>
+    <button onClick={() => setPreview(id)}>预览固定任命</button>
+    {preview && <Dialog title="固定任命" onClose={() => setPreview('')} drawer>
+      <code>{preview}</code><RevisionPreview id={preview} />
+    </Dialog>}
+  </> : null
+}
+
+export function ReviewLinks({ task, members }: { task: TaskDetail; members: Member[] }) {
+  if (!task.reviews?.length) return null
+  return <section className="stack">
+    <h2>关联评审</h2>
+    {task.reviews.map(review => <div className="line" key={review.review_task_id}>
+      <a href={workbench(task.project_id, review.review_task_id)}>评审 · {members.find(member => member.id === review.reviewer_id)?.name || review.reviewer_id}</a>
+      <Badge state={review.business_state} />
+      <Badge state={review.current_target ? 'current_target' : 'historical_target'} />
+      {review.valid ? <Badge state="verified" /> : <Badge state="invalid_review" />}
+    </div>)}
+  </section>
+}
+
+export function TaskDocuments({ task, tasks, epoch, refresh, draft, archived, onDone }: {
+  task: TaskDetail; tasks: TaskRow[]; epoch: number; refresh: Refresh; draft?: Draft; archived: boolean; onDone: () => void
 }) {
   const [mode, setMode] = useState<'preview' | 'edit' | 'diff'>(draft ? 'edit' : 'preview')
   const [revision, setRevision] = useState('')
@@ -41,6 +65,7 @@ export function TaskDocuments({ task, epoch, refresh, draft, archived, onDone }:
       <button aria-pressed={mode === 'preview'} onClick={() => setMode('preview')}>预览</button>
       {editable && <button aria-pressed={mode === 'edit'} onClick={() => setMode('edit')}>编辑草稿</button>}
       <button aria-pressed={mode === 'diff'} disabled={history.length < 2} onClick={() => setMode('diff')}>版本对比</button>
+      <AppointmentLink task={task} />
     </nav>
     <ReadStatus {...revisions} />
     {mode === 'preview' && <>
@@ -57,7 +82,7 @@ export function TaskDocuments({ task, epoch, refresh, draft, archived, onDone }:
       {source.data !== undefined && <Markdown source={source.data} />}
     </>}
     {mode === 'edit' && editable && <TaskEditor key={draft?.draft_id ?? task.task_id} project={task.project_id} task={task} draft={draft}
-      refresh={refresh} onDiscard={() => { setMode('preview'); onDone() }}
+      tasks={tasks} epoch={epoch} refresh={refresh} onDiscard={() => { setMode('preview'); onDone() }}
       onPublish={() => { setRevision(''); setMode('preview'); onDone() }} />}
     {mode === 'diff' && history.length > 1 && <RevisionCompare revisions={history} current={task.revision_id} />}
   </div>
@@ -65,14 +90,21 @@ export function TaskDocuments({ task, epoch, refresh, draft, archived, onDone }:
 
 export function TaskSubmissions({ task, epoch }: { task: TaskDetail; epoch: number }) {
   const [selected, setSelected] = useState('')
+  const [filter, setFilter] = useState('')
   const [uploaded, setUploaded] = useState<ObjectRef>()
   const upload = useAction()
   const list = useList<Submission>(`/tasks/${segment(task.task_id)}/submissions`, epoch)
   const rows = [...(list.data ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at))
   const id = selected || task.active_submission?.id || rows[0]?.id
   const detail = useGet<Submission>(id ? `/submissions/${segment(id)}` : '', epoch)
+  const term = filter.trim().toLowerCase()
+  const artifacts = detail.data?.artifact_refs?.filter(file =>
+    [file.path, file.object.sha256, file.object.media_type].some(part => part.toLowerCase().includes(term))) ?? []
+  const patch = detail.data?.patch_object_hash
+  const showPatch = patch && [patch, '交付补丁', 'text/x-diff'].some(part => part.includes(term))
 
   return <div className="stack">
+    <div className="actions"><AppointmentLink task={task} /></div>
     <ReadStatus {...list} />
     {list.data?.length === 0 && <p className="muted">暂无交付</p>}
     {rows.length > 0 && <label>交付记录<select value={id ?? ''} onChange={event => setSelected(event.target.value)}>
@@ -87,9 +119,11 @@ export function TaskSubmissions({ task, epoch }: { task: TaskDetail; epoch: numb
       </div>
       <div className="muted">{detail.data.member_id} · {detail.data.run_id}</div>
       {detail.data.report_revision_id && <RevisionPreview id={detail.data.report_revision_id} />}
-      <ArtifactLinks artifacts={detail.data.artifact_refs ?? []} context={{ submissionId: detail.data.id }} />
-      {detail.data.patch_object_hash && <ArtifactLinks
-        artifacts={[{ path: '交付补丁', object: { sha256: detail.data.patch_object_hash } }]}
+      <input type="search" aria-label="筛选产物" placeholder="文件名、哈希或类型" value={filter} onChange={event => setFilter(event.target.value)} />
+      {term && !artifacts.length && !showPatch && <small className="muted">无匹配产物</small>}
+      <ArtifactLinks artifacts={artifacts} context={{ submissionId: detail.data.id }} />
+      {showPatch && <ArtifactLinks
+        artifacts={[{ path: '交付补丁', object: { sha256: patch } }]}
         context={{ submissionId: detail.data.id }} />}
     </section>}
     <details className="panel-card">
@@ -196,7 +230,7 @@ export function TaskRuns({ task, epoch, refresh }: { task: TaskDetail; epoch: nu
   </div>
 }
 
-export function NewDraftDocument({ draft, refresh }: { draft: Draft; refresh: Refresh }) {
-  return <TaskEditor key={draft.draft_id} draft={draft} project={draft.project_id} refresh={refresh}
+export function NewDraftDocument({ draft, epoch, refresh }: { draft: Draft; epoch: number; refresh: Refresh }) {
+  return <TaskEditor key={draft.draft_id} draft={draft} project={draft.project_id} epoch={epoch} refresh={refresh}
     onPublish={id => openTask(draft.project_id, id)} onDiscard={() => openTask(draft.project_id)} />
 }

@@ -22,9 +22,21 @@ var contextCredentialPatterns = []*regexp.Regexp{
 var hexCredentialRun = regexp.MustCompile(`[0-9a-f]{64,}`)
 
 func ContextCredentialScrubber(disallowed, credentialHashes []string) func(string) string {
+	scrub := KnownCredentialScrubber(disallowed, credentialHashes)
+	return func(value string) string {
+		value = scrub(value)
+		for _, pattern := range contextCredentialPatterns {
+			value = pattern.ReplaceAllString(value, "[REDACTED]")
+		}
+		return value
+	}
+}
+
+// KnownCredentialScrubber removes configured values and both forms of session credentials.
+func KnownCredentialScrubber(disallowed, credentialHashes []string) func(string) string {
 	const redacted = "[REDACTED]"
 	var literals []string
-	for _, value := range disallowed {
+	for _, value := range append(slices.Clone(disallowed), credentialHashes...) {
 		if value != "" {
 			quoted, _ := json.Marshal(value)
 			literals = append(literals, value, string(quoted[1:len(quoted)-1]))
@@ -55,9 +67,6 @@ func ContextCredentialScrubber(disallowed, credentialHashes []string) func(strin
 				}
 				return run
 			})
-		}
-		for _, pattern := range contextCredentialPatterns {
-			value = pattern.ReplaceAllString(value, redacted)
 		}
 		return value
 	}

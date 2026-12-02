@@ -169,7 +169,7 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 			return true
 		}
 	}
-	if (b.Summarize || b.Summary != "") && action != "supplement" {
+	if (b.Summarize || b.Summary != "") && action != "supplement" && action != "summarize" {
 		s.respond(w, r, 0, nil, failure(domain.ErrInvalidRequest))
 		return true
 	}
@@ -216,13 +216,13 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 		result, e = s.cfg.Flow.PublishTaskDraft(r.Context(), cmd, docflow.PublishTaskDraftRequest{TaskID: id, DraftID: b.DraftID, DraftVersion: version, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, Assign: b.Assign, Assignment: b.Assignment.domain()})
 	case "assign":
 		result, e = s.cfg.Flow.AssignTask(r.Context(), cmd, docflow.AssignTaskRequest{TaskID: id, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, MemberID: b.MemberID, AppointmentRevisionID: b.AppointmentRevisionID, UnknownQuotaAck: b.UnknownQuotaAck, QuotaEstimate: b.QuotaEstimate})
-	case "supplement":
+	case "supplement", "summarize":
 		if b.ProjectID != nil {
 			result, e = s.cfg.Flow.MoveTaskSubtree(r.Context(), cmd, docflow.MoveTaskSubtreeRequest{TaskBaseline: base, ProjectID: *b.ProjectID})
 			s.commitResponseFor(w, r, 200, result, e, string(id))
 			return true
 		}
-		if b.Summarize {
+		if b.Summarize || action == "summarize" {
 			if b.SpecPatch != nil || b.Spec != nil || b.ResolveBlock || b.Assign || b.EvidenceRefs != nil || b.Summary != "" && b.Body != "" {
 				e = failure(domain.ErrInvalidRequest)
 				break
@@ -273,6 +273,7 @@ func (s *Server) orchestration(w http.ResponseWriter, r *http.Request, a store.A
 			t := node.Task
 			v := taskDTO(t).(map[string]any)
 			v["parent_task_id"], v["kind"], v["depends_on"], v["presentation"] = t.ParentTaskID, t.Kind, t.DependsOn, node.Presentation
+			v["active_submission_id"] = t.ActiveSubmissionID
 			tasks = append(tasks, v)
 			graph.Readiness[t.ID] = s.cfg.Flow.VerifyReadinessInputs(r.Context(), graph.Readiness[t.ID])
 		}

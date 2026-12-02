@@ -39,6 +39,9 @@ func policyDTO(p domain.AssistantPolicy) map[string]any {
 func decisionDTO(d domain.AssistantDraft) map[string]any {
 	m := wire(d).(map[string]any)
 	m["decision_id"] = d.ID
+	if d.Answers != nil {
+		m["answers"] = d.Answers
+	}
 	return m
 }
 

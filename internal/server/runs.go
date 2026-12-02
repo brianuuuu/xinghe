@@ -16,11 +16,25 @@ import (
 func (s *Server) runs(w http.ResponseWriter, r *http.Request, a store.AdminSession, p []string) {
 	var run domain.Run
 	var lease *domain.Lease
+	logs := len(p) == 3 && p[2] == "logs" && r.Method == http.MethodGet
+	var scrub func(string) string
 	e := s.view(r, func(repo store.ReadRepository) error {
 		var e error
 		run, e = repo.Run(domain.RunID(p[1]))
 		if e != nil {
 			return e
+		}
+		if logs {
+			hashes, err := repo.AdminCredentialHashes()
+			if err != nil {
+				return err
+			}
+			authority, err := repo.Authority(domain.AuthorityQuery{MemberID: run.MemberID})
+			if err != nil {
+				return err
+			}
+			scrub = domain.KnownCredentialScrubber([]string{runtime.EnvCredentialValue(authority.Member.CLIConfig.CredentialRef)}, hashes)
+			return nil
 		}
 		if run.TaskID != "" {
 			a, e := repo.Authority(domain.AuthorityQuery{TaskID: run.TaskID})
@@ -71,8 +85,8 @@ func (s *Server) runs(w http.ResponseWriter, r *http.Request, a store.AdminSessi
 		s.commitResponse(w, r, 200, v, e)
 		return
 	}
-	if len(p) == 3 && p[2] == "logs" && r.Method == "GET" {
-		s.runLogs(w, r, run.ID)
+	if logs {
+		s.runLogs(w, r, run.ID, scrub)
 		return
 	}
 	s.respond(w, r, 0, nil, failure(domain.ErrNotFound))
@@ -84,7 +98,7 @@ type logCursor struct {
 	Stderr int
 }
 
-func (s *Server) runLogs(w http.ResponseWriter, r *http.Request, id domain.RunID) {
+func (s *Server) runLogs(w http.ResponseWriter, r *http.Request, id domain.RunID, scrub func(string) string) {
 	stream := r.URL.Query().Get("stream")
 	if stream == "" {
 		stream = "all"
@@ -137,7 +151,8 @@ func (s *Server) runLogs(w http.ResponseWriter, r *http.Request, id domain.RunID
 			return
 		}
 		for *offset < len(all) && len(lines) < limit {
-			lines = append(lines, map[string]any{"stream": name, "line": *offset, "text": runtime.RedactLog(strings.TrimSuffix(all[*offset], "\r"))})
+			line := scrub(strings.TrimSuffix(all[*offset], "\r"))
+			lines = append(lines, map[string]any{"stream": name, "line": *offset, "text": runtime.RedactLog(line)})
 			*offset++
 		}
 		if *offset < len(all) {

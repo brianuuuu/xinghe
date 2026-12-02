@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 // @ts-expect-error Node's built-in modules are available without @types/node.
 import assert from 'node:assert/strict'
-import { api, APIError, fetchMarkdown, login, onSessionExpired, uploadArtifact } from './api.ts'
+import { all, api, APIError, fetchMarkdown, login, onSessionExpired, query, segment, uploadArtifact } from './api.ts'
 
 const storage = new Map<string, string>()
 Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
@@ -76,6 +76,8 @@ test('error envelopes expose localized diagnostics and protected 401 clears the 
     ['object_missing', 503, '引用对象缺失'], ['integrity_error', 503, '对象完整性校验失败'],
     ['workdir_locked', 409, '工作目录被运行占用'], ['storage_unavailable', 503, '存储暂不可用'],
     ['deletion_approval_required', 403, '解绑需要明确审批'], ['version_conflict', 409, '版本已变化'],
+    ['input_changed', 409, '固定输入已变化'], ['quota_unknown', 409, '额度未知'],
+    ['assistant_confirmation_required', 403, '需要管理员确认该版本'],
   ] as const
   let expired = 0
   const unsubscribe = onSessionExpired(() => { expired++ })
@@ -94,6 +96,34 @@ test('error envelopes expose localized diagnostics and protected 401 clears the 
     assert.equal(sessionStorage.getItem('xinghe.csrf'), null)
   } finally {
     unsubscribe()
+    globalThis.fetch = original
+  }
+})
+
+test('decision filtering survives pagination and fixed-ID confirmation carries its baseline', async () => {
+  const original = globalThis.fetch
+  const base_refs = [{ target: 'assistant_policy', version: 2 }]
+  const filters = query('/decisions', { status: 'pending_confirm', task_id: '任务 1' })
+  const writes: RequestInit[] = []
+  try {
+    globalThis.fetch = async (url, init) => {
+      const parsed = new URL(String(url), 'http://localhost')
+      if (init?.method === 'POST') {
+        assert.equal(parsed.pathname, `/api/v1/decisions/${segment('决策 1')}/confirm`)
+        writes.push(init)
+        return ok({ status: 'confirmed' })
+      }
+      assert.equal(parsed.pathname, '/api/v1/decisions')
+      assert.equal(parsed.searchParams.get('status'), 'pending_confirm')
+      assert.equal(parsed.searchParams.get('task_id'), '任务 1')
+      const next = parsed.searchParams.get('cursor') === 'next'
+      return ok({ items: [next ? 'second' : 'first'], next_cursor: next ? '' : 'next', read_at_seq: 5 })
+    }
+    assert.deepEqual(await all(filters), ['first', 'second'])
+    await api(`/decisions/${segment('决策 1')}/confirm`, 'POST', { expected_version: 3, base_refs, confirmed: true })
+    assert.deepEqual(JSON.parse(String(writes[0].body)), { expected_version: 3, base_refs, confirmed: true })
+    assert.ok(new Headers(writes[0].headers).get('Idempotency-Key'))
+  } finally {
     globalThis.fetch = original
   }
 })

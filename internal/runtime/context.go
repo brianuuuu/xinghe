@@ -27,7 +27,8 @@ func MaterializeContextPack(ctx context.Context, r store.TxStore, objects store.
 	if r == nil || objects == nil || builder == nil {
 		return domain.ContextPack{}, &domain.AppError{Code: domain.ErrNotReady, Message: "context pack dependencies unavailable"}
 	}
-	input := domain.ContextPackInput{Budget: budget, BindingVersion: spec.Fence.BindingVersion, ForbiddenValues: contextForbiddenValues(spec.ContextForbiddenValues)}
+	forbidden := append(slices.Clone(spec.ContextForbiddenValues), EnvCredentialValue(spec.CLI.CredentialRef))
+	input := domain.ContextPackInput{Budget: budget, BindingVersion: spec.Fence.BindingVersion, ForbiddenValues: contextForbiddenValues(forbidden)}
 	var artifacts []domain.ObjectRef
 	err := r.View(ctx, func(repo store.ReadRepository) error {
 		var err error
@@ -264,6 +265,15 @@ func contextForbiddenValues(explicit []string) []string {
 		}
 	}
 	return values
+}
+
+// EnvCredentialValue resolves only symbolic environment references for redaction.
+func EnvCredentialValue(ref string) string {
+	kind, name, _ := strings.Cut(ref, ":")
+	if kind != "env" || name == "" {
+		return ""
+	}
+	return os.Getenv(name)
 }
 
 func writeContextPack(ctx context.Context, objects store.ObjectStore, spec domain.RunSpec, paths RunDraftPaths, pack domain.ContextPack, budget domain.ContextPackBudget) error {

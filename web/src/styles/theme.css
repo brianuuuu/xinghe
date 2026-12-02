@@ -28,6 +28,16 @@
   --diff-added-bg: light-dark(#dff7e7, #1a3a2a);
   --diff-removed: light-dark(#8a2033, #ffc0c8);
   --diff-removed-bg: light-dark(#fce6eb, #462231);
+  --dag-lane: light-dark(#edf0fa, #22263c);
+  --dag-node: light-dark(#ffffff, #181b2b);
+  --dag-edge: light-dark(#475372, #b8c4e6);
+  --dag-edge-ready: light-dark(#146346, #81deb4);
+  --ref-chip-bg: light-dark(#e7eafd, #2a3160);
+  --ref-chip-ink: light-dark(#3540a4, #d1d7ff);
+  --decision-bg: light-dark(#f4eefb, #28223b);
+  --decision-border: light-dark(#c9b7e2, #5d4c7a);
+  --quota-track: light-dark(#e7ebf5, #333b56);
+  --quota-fill: light-dark(#3541b2, #bdc6ff);
   --bg-overlay: light-dark(#18213e57, #070910ac);
   --shadow-panel: light-dark(#202b5f18, #090a134d);
 }
@@ -57,7 +67,7 @@ input:not([type="checkbox"]), textarea { width: 100%; }
 input::placeholder, textarea::placeholder { color: var(--text-muted); }
 textarea { resize: vertical; }
 button { cursor: pointer; }
-button:hover, .item:hover, .project-item:hover, .task-row[href]:hover { background: var(--surface-hover); }
+button:hover, .item:hover, .project-item:hover { background: var(--surface-hover); }
 button:disabled { opacity: .58; cursor: default; }
 button.primary { background: var(--accent-bg); border-color: var(--accent-bg); color: var(--accent-text); font-weight: 650; }
 button.primary:hover:not(:disabled) { filter: brightness(.92); }
@@ -96,16 +106,16 @@ summary { color: var(--text-muted); cursor: pointer; }
 .badge:is([data-state="published"],[data-state="submitted"],[data-state="running"],[data-state="starting"]) {
   background: var(--status-info-bg); color: var(--status-info);
 }
-.badge:is([data-state="reviewing"],[data-state="awaiting_acceptance"],[data-state="queued"]) {
+.badge:is([data-state="reviewing"],[data-state="awaiting_acceptance"],[data-state="queued"],[data-state="pending_confirm"]) {
   background: var(--status-review-bg); color: var(--status-review);
 }
-.badge:is([data-state="accepted"],[data-state="completed"],[data-state="verified"],[data-state="ready"],[data-state="enabled"]) {
+.badge:is([data-state="accepted"],[data-state="completed"],[data-state="verified"],[data-state="ready"],[data-state="enabled"],[data-state="confirmed"],[data-state="quota_ready"]) {
   background: var(--status-ok-bg); color: var(--status-ok);
 }
-.badge:is([data-state="blocked"],[data-state="needs_revision"],[data-state="unknown"],[data-state="stopping"],[data-state="degraded"]) {
+.badge:is([data-state="blocked"],[data-state="needs_revision"],[data-state="unknown"],[data-state="stopping"],[data-state="degraded"],[data-state="stale"],[data-state="quota_low"]) {
   background: var(--status-warn-bg); color: var(--status-warn);
 }
-.badge:is([data-state="failed"],[data-state="missing"]) { background: var(--status-error-bg); color: var(--status-error); }
+.badge:is([data-state="failed"],[data-state="missing"],[data-state="rejected"],[data-state="quota_empty"]) { background: var(--status-error-bg); color: var(--status-error); }
 .markdown { display: grid; min-width: 0; gap: 10px; overflow-wrap: anywhere; }
 .markdown :is(h1,h2,h3,h4,h5,h6) { margin: 0; }
 .markdown :is(ol,ul) { padding-left: 22px; }

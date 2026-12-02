@@ -1,13 +1,15 @@
 import { useState } from 'react'
 import { api, APIError, segment } from '../lib/api'
-import { useList, type Refresh } from '../lib/hooks'
-import type { Appointment, Commit, Member, Role, TaskDetail, TaskRow } from '../lib/types'
-import { Check, Dialog, Field, Form, label, lines, parseRefs, ReadStatus, Refs, value } from './common'
+import { baseline } from '../lib/composer'
+import type { Refresh } from '../lib/hooks'
+import type { Commit, TaskDetail, TaskRow } from '../lib/types'
+import { Check, Dialog, Field, Form, label, lines, parseRefs, Refs, value } from './common'
+import { Assignment, assignmentFields } from './Assignment'
 
-type Action = 'assign' | 'supplement' | 'return' | 'accept' | 'cancel'
-const titles: Record<Action, string> = { assign: '分配任务', supplement: '补充任务', return: '退回交付', accept: '验收任务', cancel: '取消任务' }
+export type TaskAction = 'assign' | 'supplement' | 'return' | 'accept' | 'cancel' | 'review'
+const titles: Record<TaskAction, string> = { assign: '分配任务', supplement: '补充任务', return: '退回交付', accept: '验收任务', cancel: '取消任务', review: '发起评审' }
 const terminal = (task: TaskRow) => task.business_state === 'accepted' || task.business_state === 'cancelled'
-function descendants(tasks: TaskRow[], id: string) {
+export function descendants(tasks: TaskRow[], id: string) {
   const parents = new Set([id])
   const result: TaskRow[] = []
   const children = new Map<string, TaskRow[]>()
@@ -26,27 +28,6 @@ function descendants(tasks: TaskRow[], id: string) {
     }
   }
   return result
-}
-
-function Assignment({ epoch }: { epoch: number }) {
-  const members = useList<Member>('/members?enabled=true', epoch)
-  const appointments = useList<Appointment>('/appointments?revoked=false', epoch)
-  const roles = useList<Role>('/roles', epoch)
-  const [member, setMember] = useState('')
-  return <>
-    <ReadStatus {...members} /><ReadStatus {...appointments} /><ReadStatus {...roles} />
-    <label>承办成员<select name="member" required value={member} onChange={event => setMember(event.target.value)}>
-      <option value="">选择成员</option>
-      {members.data?.map(item => <option key={item.id} value={item.id}>{item.name} · {item.model}</option>)}
-    </select></label>
-    <label>固定任命修订<select key={member} name="appointment" defaultValue="" required>
-      <option value="">选择任命</option>
-      {appointments.data?.filter(item => item.member_id === member).map(item => <option key={item.id} value={item.current_revision_id}>
-        {roles.data?.find(role => role.id === item.role_id)?.name || item.role_id} · v{item.current_revision} · {item.current_revision_id}
-      </option>)}
-    </select></label>
-    <Check name="quota">额度未知时仍允许分配</Check>
-  </>
 }
 
 function Supplement({ task }: { task: TaskDetail }) {
@@ -70,40 +51,50 @@ function Supplement({ task }: { task: TaskDetail }) {
 }
 
 function ActionDialog({ action, task, epoch, allTasks, onClose, onComplete }: {
-  action: Action; task: TaskDetail; epoch: number; allTasks: TaskRow[]; onClose: () => void
+  action: TaskAction; task: TaskDetail; epoch: number; allTasks: TaskRow[]; onClose: () => void
   onComplete: (result: Commit) => void
 }) {
   const children = descendants(allTasks, task.task_id)
-  const reviewing = task.business_state === 'reviewing'
   const submission = task.active_submission
   const aggregate = task.task.kind === 'group' || task.task.kind === 'acceptance'
+  const reviews = (task.reviews ?? []).filter(review => review.valid && review.current_target
+    && review.outcome === 'completed' && review.review_submission_id)
+  const requiresOverride = !aggregate && (task.business_state === 'reviewing' || reviews.length === 0)
+  const [assignReview, setAssignReview] = useState(false)
   return <Dialog title={titles[action]} onClose={onClose} drawer>
     <p className="muted">{task.title} · 修订 v{task.current_revision} · 规格 v{task.spec_revision}</p>
     <Form submit={titles[action]} danger={action === 'cancel' || action === 'return'} action={async fields => {
       const body = value(fields, 'body').trim()
       const reason = value(fields, 'reason').trim()
       const evidence = parseRefs(value(fields, 'evidence'))
-      if ((action === 'cancel' || action === 'return' || action === 'accept' && reviewing) && !reason) {
+      if ((action === 'cancel' || action === 'return' || action === 'accept' && requiresOverride) && !reason) {
         throw new APIError('invalid_request', 400)
       }
       const payloads = {
-        assign: { member_id: value(fields, 'member'), appointment_revision_id: value(fields, 'appointment'), unknown_quota_ack: fields.has('quota') },
+        assign: assignmentFields(fields),
         supplement: { body, resolve_block: fields.has('resolve'), evidence_refs: evidence,
           ...(fields.has('title') ? { spec_patch: { title: value(fields, 'title'), goal: value(fields, 'goal'),
             acceptance_criteria: lines(value(fields, 'criteria')), file_scope: lines(value(fields, 'scope')) } } : {}) },
         return: { submission_id: value(fields, 'submission'), reason, required_changes: value(fields, 'changes') },
-        accept: { submission_id: value(fields, 'submission'), reason, override: fields.has('override'),
+        accept: { submission_id: value(fields, 'submission'), review_submission_id: value(fields, 'review'), reason, override: fields.has('override'),
           ...(aggregate ? { aggregate_refs: task.task.inputs ?? [] } : {}) },
         cancel: { reason, cancel_children: children.filter(child => fields.getAll('child').includes(child.task_id)).map(child => ({
-          task_id: child.task_id, expected_revision: child.current_revision, expected_spec_revision: child.spec_revision,
+          task_id: child.task_id, ...baseline(child),
         })) },
+        review: { submission_id: submission?.id, reviewer_id: value(fields, 'member'), appointment_revision_id: value(fields, 'appointment'),
+          assign_review: assignReview, unknown_quota_ack: fields.has('quota') },
       }
       const result = await api<Commit>(`/tasks/${segment(task.task_id)}/${action}`, 'POST', {
-        expected_revision: task.current_revision, expected_spec_revision: task.spec_revision, ...payloads[action],
+        ...baseline(task), ...payloads[action],
       })
       onComplete(result)
     }}>
       {action === 'assign' && <Assignment epoch={epoch} />}
+      {action === 'review' && submission && <>
+        <p>固定交付 <code>{submission.id}</code></p>
+        <label className="check"><input type="checkbox" checked={assignReview} onChange={event => setAssignReview(event.target.checked)} />立即分配评审</label>
+        <Assignment epoch={epoch} exclude={submission.member_id} quota={assignReview} />
+      </>}
       {action === 'supplement' && <Supplement task={task} />}
       {(action === 'return' || action === 'accept') && submission && <label>当前交付
         <select name="submission" required defaultValue="">
@@ -111,9 +102,14 @@ function ActionDialog({ action, task, epoch, allTasks, onClose, onComplete }: {
         </select>
       </label>}
       {action === 'accept' && aggregate && <Refs list={task.task.inputs} />}
-      {action === 'accept' && reviewing && <Check name="override" required>越过当前评审直接验收</Check>}
-      {(action === 'return' || action === 'accept' || action === 'cancel') && <Field name="reason" multi required={action !== 'accept' || reviewing}>
-        {action === 'accept' && reviewing ? '直接验收理由' : '理由'}
+      {action === 'accept' && !aggregate && (requiresOverride
+        ? <Check name="override" required>越过评审直接验收</Check>
+        : <label>评审交付<select name="review" required defaultValue="">
+          <option value="">选择有效评审</option>
+          {reviews.map(review => <option key={review.review_task_id} value={review.review_submission_id}>{review.reviewer_id} · {review.review_submission_id}</option>)}
+        </select></label>)}
+      {(action === 'return' || action === 'accept' || action === 'cancel') && <Field name="reason" multi required={action !== 'accept' || requiresOverride}>
+        {action === 'accept' && requiresOverride ? '直接验收理由' : '理由'}
       </Field>}
       {action === 'return' && <Field name="changes" multi required>修改要求</Field>}
       {action === 'cancel' && children.length > 0 && <fieldset className="child-checks"><legend>同时取消所选子任务</legend>
@@ -125,33 +121,36 @@ function ActionDialog({ action, task, epoch, allTasks, onClose, onComplete }: {
   </Dialog>
 }
 
-export function TaskActions({ task, epoch, tasks, refresh }: {
-  task: TaskDetail; epoch: number; tasks: TaskRow[]; refresh: Refresh
-}) {
-  const [dialog, setDialog] = useState<{ action: Action; task: TaskDetail; tasks: TaskRow[] }>()
-  const [notice, setNotice] = useState('')
+export function taskActions(task: TaskDetail): [TaskAction, boolean][] {
   const state = task.business_state
   const hasSubmission = Boolean(task.active_submission)
-  const canAssign = task.readiness.ready && (state === 'published' || state === 'needs_revision')
-    && ['execution', 'review'].includes(task.task.kind)
-  const canAccept = (state === 'submitted' || state === 'awaiting_acceptance' || state === 'reviewing')
-    && (hasSubmission || ['group', 'acceptance'].includes(task.task.kind))
-    || task.task.kind === 'acceptance' && state === 'published'
-  const actions: [Action, boolean][] = [
-    ['assign', canAssign], ['supplement', true],
+  const canAccept = task.readiness.acceptable || hasSubmission && ['submitted', 'reviewing', 'awaiting_acceptance'].includes(state)
+  if (['accepted', 'cancelled'].includes(state)) return []
+  return [
+    ['assign', task.readiness.assignable], ['supplement', true],
     ['return', hasSubmission && ['submitted', 'reviewing', 'awaiting_acceptance'].includes(state)],
-    ['accept', canAccept && !task.task.clarification_pending], ['cancel', true],
+    ['review', task.task.kind === 'execution' && task.active_submission?.outcome === 'completed'
+      && ['submitted', 'reviewing', 'awaiting_acceptance'].includes(state)],
+    ['accept', canAccept && !task.task.clarification_pending && !task.task.block_reason], ['cancel', true],
   ]
+}
+
+export function TaskActions({ task, epoch, tasks, refresh, dialog, select }: {
+  task: TaskDetail; epoch: number; tasks: TaskRow[]; refresh: Refresh
+  dialog?: { action: TaskAction; task: TaskDetail }; select: (dialog?: { action: TaskAction; task: TaskDetail }) => void
+}) {
+  const [notice, setNotice] = useState('')
+  const actions = taskActions(task)
   return <>
-    {!['accepted', 'cancelled'].includes(state) && <div className="actions task-actions" aria-label="任务动作">
+    {actions.length > 0 && <div className="actions task-actions" aria-label="任务动作">
       {actions.map(([action, available]) => <button key={action} disabled={!available}
         className={action === 'assign' && available ? 'primary' : action === 'cancel' ? 'danger' : ''}
-        onClick={() => { setNotice(''); setDialog({ action, task, tasks }) }}>{titles[action]}</button>)}
+        onClick={() => { setNotice(''); select({ action, task }) }}>{titles[action]}</button>)}
     </div>}
     {notice && <p className="muted" role="status">{notice}</p>}
-    {dialog && <ActionDialog action={dialog.action} task={dialog.task} allTasks={dialog.tasks} epoch={epoch} onClose={() => setDialog(undefined)}
+    {dialog && <ActionDialog action={dialog.action} task={dialog.task} allTasks={tasks} epoch={epoch} onClose={() => select()}
       onComplete={result => {
-        setDialog(undefined)
+        select()
         if (result.run_stop_status && result.run_stop_status !== 'none') setNotice(`运行停机状态 · ${label(result.run_stop_status)}`)
         refresh()
       }} />}
