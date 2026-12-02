@@ -41,51 +41,72 @@ func immediate(ctx context.Context, db *DB, fn func(*sql.Conn) error) error {
 	return nil
 }
 
-func migrate(ctx context.Context, db *DB) error {
-	ddl, err := migrations.ReadFile("migrations/0001_init.sql")
-	if err != nil {
-		return integrity("read embedded migration", err)
+func migrationChecksums(ctx context.Context, c *sql.Conn) ([]string, error) {
+	var exists int
+	if err := c.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='schema_migrations'").Scan(&exists); err != nil {
+		return nil, unavailable("inspect migrations", err)
 	}
-	checksum := fmt.Sprintf("%x", sha256.Sum256(ddl))
-	return immediate(ctx, db, func(c *sql.Conn) error {
-		var exists int
-		if err := c.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='schema_migrations'").Scan(&exists); err != nil {
-			return unavailable("inspect migrations", err)
+	if exists == 0 {
+		return nil, nil
+	}
+	rows, err := c.QueryContext(ctx, "SELECT version,checksum FROM schema_migrations ORDER BY version")
+	if err != nil {
+		return nil, unavailable("read migrations", err)
+	}
+	defer rows.Close()
+	var checksums []string
+	for rows.Next() {
+		var version int
+		var checksum string
+		if err = rows.Scan(&version, &checksum); err != nil || version != len(checksums)+1 {
+			return nil, integrity("invalid migration ledger", err)
 		}
-		if exists == 0 {
-			if _, err := c.ExecContext(ctx, string(ddl)); err != nil {
-				return unavailable("apply migration 1", err)
-			}
-			if _, err := c.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum,applied_at) VALUES(1,?,?)", checksum, time.Now().UTC().Format(time.RFC3339)); err != nil {
-				return unavailable("record migration", err)
-			}
-		} else {
-			rows, err := c.QueryContext(ctx, "SELECT version,checksum FROM schema_migrations ORDER BY version")
+		checksums = append(checksums, checksum)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, unavailable("read migrations", err)
+	}
+	if len(checksums) == 0 {
+		return nil, integrity("migration ledger exists without version 1", nil)
+	}
+	return checksums, nil
+}
+
+func migrate(ctx context.Context, db *DB) error {
+	return immediate(ctx, db, func(c *sql.Conn) error {
+		files, err := migrations.ReadDir("migrations")
+		if err != nil {
+			return integrity("read embedded migrations", err)
+		}
+		recorded, err := migrationChecksums(ctx, c)
+		if err != nil {
+			return err
+		}
+		if len(recorded) > len(files) {
+			return integrity("unsupported migration", nil)
+		}
+		for i, file := range files {
+			version := i + 1
+			ddl, err := migrations.ReadFile("migrations/" + file.Name())
 			if err != nil {
-				return unavailable("read migrations", err)
+				return integrity("read embedded migration", err)
 			}
-			defer rows.Close()
-			found := false
-			for rows.Next() {
-				var version int64
-				var recorded string
-				if err := rows.Scan(&version, &recorded); err != nil {
-					return integrity("invalid migration record", err)
+			checksum := fmt.Sprintf("%x", sha256.Sum256(ddl))
+			if i < len(recorded) {
+				if recorded[i] != checksum {
+					return integrity("migration checksum mismatch", nil)
 				}
-				if version != 1 || recorded != checksum {
-					return integrity("unsupported migration or checksum mismatch", nil)
-				}
-				found = true
+				continue
 			}
-			if err := rows.Err(); err != nil {
-				return unavailable("read migrations", err)
+			if _, err = c.ExecContext(ctx, string(ddl)); err != nil {
+				return unavailable("apply migration", err)
 			}
-			if !found {
-				return integrity("migration ledger exists without version 1", nil)
+			if _, err = c.ExecContext(ctx, "INSERT INTO schema_migrations(version,checksum,applied_at) VALUES(?,?,?)", version, checksum, time.Now().UTC().Format(time.RFC3339)); err != nil {
+				return unavailable("record migration", err)
 			}
 		}
 		var format string
-		err := c.QueryRowContext(ctx, "SELECT value FROM system_meta WHERE key='data_format_version'").Scan(&format)
+		err = c.QueryRowContext(ctx, "SELECT value FROM system_meta WHERE key='data_format_version'").Scan(&format)
 		if errors.Is(err, sql.ErrNoRows) {
 			_, err = c.ExecContext(ctx, "INSERT INTO system_meta(key,value) VALUES('data_format_version','1')")
 			if err != nil {

@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 type Project struct {
 	Goal              string
@@ -128,6 +131,9 @@ type AssistantDraft struct {
 	Action            DirectiveKind
 	Intent            string `json:",omitempty"`
 	Questions         []string
+	Payload           json.RawMessage   `json:",omitempty"`
+	PartialFields     json.RawMessage   `json:",omitempty"`
+	Answers           map[string]string `json:",omitempty"`
 	TaskProposal      *TaskDocument
 	DirectiveProposal *Message
 	BaseRefs          []VersionExpectation
@@ -199,7 +205,9 @@ type RuntimeAuditDetails struct {
 	Message                 string
 	Evidence                []FixedRef
 	Process                 *ProcessHandle
-	RepairAttempt           int
+	RepairAttempt           int    `json:"attempt,omitempty"`
+	OutputSHA256            string `json:"output_sha256,omitempty"`
+	OutputBytes             int    `json:"output_bytes,omitempty"`
 	ContextManifestHash     string `json:"context_manifest_hash,omitempty"`
 	TokenEstimate           int    `json:"token_estimate,omitempty"`
 	TokenBudget             int    `json:"token_budget,omitempty"`

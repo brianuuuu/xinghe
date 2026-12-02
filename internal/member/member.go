@@ -101,17 +101,5 @@ func CheckAssignEligibility(m domain.Member, p *domain.QuotaPool, a domain.Appoi
 	if p == nil {
 		return nil
 	}
-	if p.Archived {
-		return fail(domain.ErrInvalidTransition, "quota pool archived")
-	}
-	if p.Measurement == domain.QuotaMeasurementUnknown || p.LimitValue == nil || p.UsedValue == nil {
-		if !ack {
-			return fail(domain.ErrQuotaUnknown, "unknown quota requires acknowledgement")
-		}
-		return nil
-	}
-	if *p.UsedValue >= *p.LimitValue {
-		return fail(domain.ErrQuotaExceeded, "quota exceeded")
-	}
-	return nil
+	return CheckPoolEligibility(*p, 0, DefaultRunEstimate, ack)
 }

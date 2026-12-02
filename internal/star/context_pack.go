@@ -67,7 +67,7 @@ func BuildContextPack(input domain.ContextPackInput) (domain.ContextPack, error)
 	if err != nil {
 		return domain.ContextPack{}, err
 	}
-	scrub := contextCredentialScrubber(input.ForbiddenValues, input.ForbiddenCredentialHashes)
+	scrub := domain.ContextCredentialScrubber(input.ForbiddenValues, input.ForbiddenCredentialHashes)
 	files := make([]domain.ContextPackFile, 0, 6+len(refs))
 	addData := func(path, kind, id, body string) {
 		files = append(files, untrustedContextFile(path, kind, id, scrub(body)))

@@ -32,7 +32,11 @@ func listQuery(r *http.Request, q domain.ListQuery) (domain.ListQuery, string, e
 	}
 	q.RoleID = domain.RoleID(v.Get("role_id"))
 	q.Search = v.Get("q")
-	q.DraftStatus = domain.TaskDraftStatus(v.Get("status"))
+	if q.Kind == domain.ListDecisions {
+		q.DecisionStatus = domain.AssistantDraftStatus(v.Get("status"))
+	} else {
+		q.DraftStatus = domain.TaskDraftStatus(v.Get("status"))
+	}
 	q.View = v.Get("view")
 	q.RunState = domain.RunState(v.Get("state"))
 	q.MessageKind = v.Get("kind")
@@ -96,6 +100,12 @@ func pageItems(p domain.Page) []any {
 	for _, v := range p.Messages {
 		items = append(items, wire(v))
 	}
+	for _, v := range p.Decisions {
+		items = append(items, decisionDTO(v))
+	}
+	for _, v := range p.QuotaPools {
+		items = append(items, quotaPoolDTO(v))
+	}
 	return items
 }
 func (s *Server) listRoute(w http.ResponseWriter, r *http.Request, q domain.ListQuery) {
@@ -107,6 +117,7 @@ func (s *Server) listRoute(w http.ResponseWriter, r *http.Request, q domain.List
 
 	var p domain.Page
 	items := []any{}
+	var count *int
 	e = s.view(r, func(repo store.ReadRepository) error {
 		if q.Kind == domain.ListTasks && (q.View == "all" || q.View == "" || q.View == "draft") && q.MemberID == "" {
 			d := q
@@ -161,6 +172,13 @@ func (s *Server) listRoute(w http.ResponseWriter, r *http.Request, q domain.List
 			return err
 		}
 		items = pageItems(p)
+		if q.Kind == domain.ListDecisions {
+			n, err := repo.CountDecisions(q.ProjectID, q.TaskID, q.DecisionStatus)
+			if err != nil {
+				return err
+			}
+			count = &n
+		}
 		if q.Kind == domain.ListProjects {
 			for i, project := range p.Projects {
 				m := items[i].(map[string]any)
@@ -187,11 +205,18 @@ func (s *Server) listRoute(w http.ResponseWriter, r *http.Request, q domain.List
 		}
 		return nil
 	})
-	next := ""
-	if p.NextCursor != "" {
-		next = base64.RawURLEncoding.EncodeToString([]byte(scope + "\n" + p.NextCursor))
+	data := map[string]any{"items": items, "next_cursor": encodedCursor(scope, p.NextCursor), "read_at_seq": p.ReadAtSeq}
+	if count != nil {
+		data["count"] = *count
 	}
-	s.respond(w, r, 200, map[string]any{"items": items, "next_cursor": next, "read_at_seq": p.ReadAtSeq}, e)
+	s.respond(w, r, 200, data, e)
+}
+
+func encodedCursor(scope, cursor string) string {
+	if cursor == "" {
+		return ""
+	}
+	return base64.RawURLEncoding.EncodeToString([]byte(scope + "\n" + cursor))
 }
 func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	q, _, e := listQuery(r, domain.ListQuery{})
@@ -211,16 +236,25 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 			return e
 		}
 		data["service_generation"] = gen
+		authority, e := repo.Authority(domain.AuthorityQuery{})
+		if e != nil {
+			return e
+		}
+		data["assistant_policy"] = policyDTO(authority.AssistantPolicy)
+		counts["pending_decisions"], e = repo.CountDecisions(q.ProjectID, q.TaskID, domain.AssistantDraftStatusPendingConfirm)
+		if e != nil {
+			return e
+		}
 		for _, entry := range []struct {
 			name string
 			kind domain.ListKind
-		}{{"projects", domain.ListProjects}, {"tasks", domain.ListTasks}, {"drafts", domain.ListTaskDrafts}, {"members", domain.ListMembers}, {"roles", domain.ListRoles}, {"appointments", domain.ListAppointments}, {"runs", domain.ListRuns}} {
+		}{{"projects", domain.ListProjects}, {"tasks", domain.ListTasks}, {"drafts", domain.ListTaskDrafts}, {"members", domain.ListMembers}, {"roles", domain.ListRoles}, {"appointments", domain.ListAppointments}, {"runs", domain.ListRuns}, {"decisions", domain.ListDecisions}, {"quota_pools", domain.ListQuotaPools}} {
 			query := domain.ListQuery{Kind: entry.kind, Limit: q.Limit}
 			switch entry.kind {
-			case domain.ListProjects, domain.ListTasks, domain.ListTaskDrafts, domain.ListRuns:
+			case domain.ListProjects, domain.ListTasks, domain.ListTaskDrafts, domain.ListRuns, domain.ListDecisions:
 				query.ProjectID = q.ProjectID
 			}
-			if entry.kind == domain.ListTasks || entry.kind == domain.ListRuns {
+			if entry.kind == domain.ListTasks || entry.kind == domain.ListRuns || entry.kind == domain.ListDecisions {
 				query.TaskID = q.TaskID
 			}
 			p, e := repo.List(query)

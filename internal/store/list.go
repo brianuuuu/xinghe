@@ -23,6 +23,8 @@ func (r *readRepository) List(q domain.ListQuery) (p domain.Page, err error) {
 	var member domain.Member
 	var message domain.Message
 	var decision domain.AssistantDraft
+	var pool domain.QuotaPool
+	var usage domain.UsageRecord
 	switch q.Kind {
 	case domain.ListProjectDocs:
 		m = projectDocRecord(&doc)
@@ -66,10 +68,43 @@ func (r *readRepository) List(q domain.ListQuery) (p domain.Page, err error) {
 		}
 	case domain.ListDecisions:
 		m = assistantDraftRecord(&decision)
-		appendRow = func() { p.Decisions = append(p.Decisions, decision) }
+		appendRow = func() { p.Decisions = append(p.Decisions, decision); decision = domain.AssistantDraft{} }
+	case domain.ListQuotaPools:
+		m = quotaPoolRecord(&pool)
+		appendRow = func() {
+			p.QuotaPools = append(p.QuotaPools, pool)
+			pool = domain.QuotaPool{}
+		}
+	case domain.ListUsageRecords:
+		m = usageRecordRecord(&usage)
+		appendRow = func() {
+			p.UsageRecords = append(p.UsageRecords, usage)
+			usage = domain.UsageRecord{}
+		}
 	}
 	where := "id > ?"
 	args := []any{q.Cursor}
+	if q.DecisionStatus != "" {
+		if q.Kind != domain.ListDecisions || !q.DecisionStatus.Valid() {
+			return p, problem(domain.ErrInvalidRequest, "invalid decision status")
+		}
+		where += " AND status=?"
+		args = append(args, q.DecisionStatus)
+	}
+	if q.PoolID != "" {
+		if q.Kind != domain.ListUsageRecords {
+			return p, problem(domain.ErrInvalidRequest, "pool filter unsupported")
+		}
+		where += " AND pool_id=?"
+		args = append(args, q.PoolID)
+	}
+	if q.RunPurpose != "" {
+		if q.Kind != domain.ListRuns || !q.RunPurpose.Valid() {
+			return p, problem(domain.ErrInvalidRequest, "run purpose invalid")
+		}
+		where += " AND purpose=?"
+		args = append(args, q.RunPurpose)
+	}
 	if q.Search != "" {
 		column := "name"
 		switch q.Kind {
@@ -183,6 +218,9 @@ func (r *readRepository) List(q domain.ListQuery) (p domain.Page, err error) {
 			where += " AND project_id=?"
 		case domain.ListRuns:
 			where += " AND task_id IN (SELECT id FROM tasks WHERE project_id=?)"
+		case domain.ListDecisions:
+			where += " AND " + decisionProjectCondition()
+			args = append(args, q.ProjectID)
 		default:
 			return p, problem(domain.ErrInvalidRequest, "project filter unsupported")
 		}
@@ -226,7 +264,7 @@ func (r *readRepository) List(q domain.ListQuery) (p domain.Page, err error) {
 	}
 	if q.Archived != nil {
 		switch q.Kind {
-		case domain.ListProjects, domain.ListProjectDocs, domain.ListRoles:
+		case domain.ListProjects, domain.ListProjectDocs, domain.ListRoles, domain.ListQuotaPools:
 		default:
 			return p, problem(domain.ErrInvalidRequest, "archive filter unsupported")
 		}
@@ -242,8 +280,8 @@ func (r *readRepository) List(q domain.ListQuery) (p domain.Page, err error) {
 	}
 	order, limit := "id ASC", q.Limit+1
 	if q.Latest {
-		if (q.Kind != domain.ListRuns && q.Kind != domain.ListMessages) || q.Cursor != "" || q.Limit != 1 {
-			return p, problem(domain.ErrInvalidRequest, "latest requires a single run or message")
+		if (q.Kind != domain.ListRuns && q.Kind != domain.ListMessages && q.Kind != domain.ListUsageRecords) || q.Cursor != "" || q.Limit != 1 {
+			return p, problem(domain.ErrInvalidRequest, "latest requires a single run, message or usage record")
 		}
 		order, limit = "rtrim(created_at,'Z') DESC,id DESC", 1
 	}

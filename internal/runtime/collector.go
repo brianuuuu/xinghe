@@ -91,6 +91,10 @@ func InitRunDraftDir(dataDir string, runID domain.RunID) (RunDraftPaths, error) 
 	return p, nil
 }
 func readDraft(ctx context.Context, root, relative string) ([]byte, error) {
+	return readDraftLimited(ctx, root, relative, 50<<20)
+}
+
+func readDraftLimited(ctx context.Context, root, relative string, limit int64) ([]byte, error) {
 	if err := domain.ValidateRelativeSafePath(relative); err != nil {
 		return nil, err
 	}
@@ -105,7 +109,7 @@ func readDraft(ctx context.Context, root, relative string) ([]byte, error) {
 		return nil, err
 	}
 	var raw []byte
-	_, err = readStable(ctx, full, st, 50<<20, func(r io.Reader) (string, error) { var e error; raw, e = io.ReadAll(r); return hashBytes(raw), e })
+	_, err = readStable(ctx, full, st, limit, func(r io.Reader) (string, error) { var e error; raw, e = io.ReadAll(r); return hashBytes(raw), e })
 	if err != nil {
 		return nil, err
 	}

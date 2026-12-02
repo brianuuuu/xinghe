@@ -296,14 +296,32 @@ func TestFenceTaskAndAssistant(t *testing.T) {
 		if e != nil {
 			return e
 		}
+		appointment := domain.Appointment{ID: "draft-appointment", MemberID: run.MemberID, RoleID: "implementer",
+			RoleRevisionID: f.AppointmentRevisionID, CurrentRevisionID: "REV-draft-appointment-1", CurrentRevision: 1}
+		change := testChange("CH-draft-appointment")
+		if e = r.AppendChange(change); e != nil {
+			return e
+		}
+		rev := domain.Revision{ID: appointment.CurrentRevisionID, DocType: domain.DocTypeAppointment, DocID: string(appointment.ID),
+			RevNum: 1, SpecRevision: 1, RawMarkdown: "# Draft appointment", ChangeID: change.ID, CreatedAt: change.CreatedAt,
+			Structured: domain.RevisionContent{Appointment: &appointment}}
+		rev.ContentSHA256 = digest(rev.RawMarkdown)
+		if e = r.AppendRevision(rev); e != nil {
+			return e
+		}
+		if e = r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateAppointment, Appointment: &appointment}); e != nil {
+			return e
+		}
 		run.ID = "DRAFT"
 		run.TaskID = ""
 		run.Purpose = domain.RunPurposeDraft
+		run.PolicyVersion = 2
+		run.AppointmentRevisionID = appointment.CurrentRevisionID
 		run.AuthorizationKey = "draft"
 		if e = r.ApplyRuntime(domain.RuntimeMutation{Kind: domain.RuntimeMutateRun, Run: &run}); e != nil {
 			return e
 		}
-		p := domain.AssistantPolicy{MemberID: "M", AppointmentRevisionID: f.AppointmentRevisionID, Level: domain.AssistantL1DraftOnly, Version: 2, UpdatedAt: time.Now().UTC()}
+		p := domain.AssistantPolicy{MemberID: "M", AppointmentRevisionID: appointment.CurrentRevisionID, Level: domain.AssistantL1DraftOnly, Version: 2, UpdatedAt: time.Now().UTC()}
 		return r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateAssistantPolicy, AssistantPolicy: &p})
 	})
 	must(t, err)
@@ -312,6 +330,10 @@ func TestFenceTaskAndAssistant(t *testing.T) {
 	bad := af
 	bad.PolicyVersion = 1
 	codeIs(t, check(bad), domain.ErrVersionConflict)
+	bad.PolicyVersion = 0
+	codeIs(t, check(bad), domain.ErrInvalidRequest)
+	bad.PolicyVersion = -1
+	codeIs(t, check(bad), domain.ErrInvalidRequest)
 	bad = af
 	bad.AuthorizationChangeID = "old"
 	codeIs(t, check(bad), domain.ErrLeaseLost)

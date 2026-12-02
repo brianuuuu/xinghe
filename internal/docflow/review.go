@@ -18,6 +18,7 @@ type CreateReviewTaskRequest struct {
 	Title, Goal                            string
 	AcceptanceCriteria                     []string
 	AssignReview, UnknownQuotaAck          bool
+	QuotaEstimate                          *float64
 }
 
 type CreateReviewTaskResult struct {
@@ -41,78 +42,11 @@ func (s *Service) CreateReviewTask(ctx context.Context, cmd domain.CommandContex
 	if err != nil {
 		return result, err
 	}
-	if req.SubmissionID == "" || req.ReviewerID == "" || req.AppointmentRevisionID == "" {
-		return result, invalid("submission, reviewer and fixed appointment are required")
-	}
 	if err = s.verifyReviewTarget(ctx, req); err != nil {
 		return result, err
 	}
 	commit, err := s.transactions.Transact(ctx, cmd, func(r store.TxRepository) error {
-		source, err := actionTask(r, cmd, req.TaskID)
-		if err != nil {
-			return err
-		}
-		if !submittedState(source.Task.BusinessState) {
-			return deliveryError(domain.ErrInvalidTransition, "source task is not submitted")
-		}
-		sub, err := activeSubmission(r, source.Task, req.SubmissionID)
-		if err != nil {
-			return err
-		}
-		if req.ReviewerID == sub.MemberID {
-			return invalid("reviewer cannot review own submission")
-		}
-		a, err := r.Authority(domain.AuthorityQuery{MemberID: req.ReviewerID})
-		if err != nil {
-			return err
-		}
-		if !a.Member.Enabled {
-			return invalid("reviewer is disabled")
-		}
-		appointment, err := fixedAppointment(r, req.ReviewerID, req.AppointmentRevisionID)
-		if err != nil {
-			return err
-		}
-		if appointment.CurrentRevisionID != req.AppointmentRevisionID || appointment.RevokedAt != nil || appointment.MemberID != req.ReviewerID {
-			return deliveryError(domain.ErrInputChanged, "reviewer appointment revoked or changed")
-		}
-		id, err := newID("T-")
-		if err != nil {
-			return err
-		}
-		review := domain.TaskDocument{Task: domain.Task{
-			ID: domain.TaskID(id), Kind: domain.TaskKindReview, ProjectID: source.Task.ProjectID,
-			ParentTaskID: source.Task.ID, TargetSubmissionID: sub.ID, FileScope: []string{},
-			Title: req.Title, Inputs: []domain.FixedRef{{SubmissionID: sub.ID}, {RevisionID: sub.ReportRevisionID}},
-		}, Goal: req.Goal, AcceptanceCriteria: req.AcceptanceCriteria}
-		if strings.TrimSpace(review.Task.Title) == "" {
-			review.Task.Title = source.Task.Title + " · 评审"
-		}
-		if strings.TrimSpace(review.Goal) == "" {
-			review.Goal = "独立核验固定交付是否满足源任务的验收标准。"
-		}
-		if len(review.AcceptanceCriteria) == 0 {
-			review.AcceptanceCriteria = []string{"提交包含评审结论、问题及验证证据的报告。"}
-		}
-		if err = validateActionSpec(r, review); err != nil {
-			return err
-		}
-		review.Task.OwnerMemberID, review.Task.AppointmentRevisionID = req.ReviewerID, req.AppointmentRevisionID
-		now := time.Now().UTC()
-		cid, err := actionChange(r, cmd, source, "create_review", "", now, domain.FixedRef{SubmissionID: sub.ID})
-		if err != nil {
-			return err
-		}
-		source.Task.BusinessState = domain.BusinessReviewing
-		if err = persistAction(r, cmd, source, cid, "create_review", "", nil, "", now); err != nil {
-			return err
-		}
-		reviewChange, err := publishTaskNode(r, cmd, review, now)
-		if err != nil || !req.AssignReview {
-			return err
-		}
-		return assignTask(r, cmd, AssignTaskRequest{TaskID: review.Task.ID, MemberID: req.ReviewerID,
-			AppointmentRevisionID: req.AppointmentRevisionID, UnknownQuotaAck: req.UnknownQuotaAck}, reviewChange, false)
+		return createReviewTask(r, cmd, req)
 	})
 	if err != nil {
 		return result, err
@@ -137,7 +71,78 @@ func (s *Service) CreateReviewTask(ctx context.Context, cmd domain.CommandContex
 	return result, err
 }
 
+func createReviewTask(r store.TxRepository, cmd domain.CommandContext, req CreateReviewTaskRequest) error {
+	source, err := actionTask(r, cmd, req.TaskID)
+	if err != nil {
+		return err
+	}
+	if !submittedState(source.Task.BusinessState) {
+		return deliveryError(domain.ErrInvalidTransition, "source task is not submitted")
+	}
+	sub, err := activeSubmission(r, source.Task, req.SubmissionID)
+	if err != nil {
+		return err
+	}
+	if req.ReviewerID == sub.MemberID {
+		return invalid("reviewer cannot review own submission")
+	}
+	a, err := r.Authority(domain.AuthorityQuery{MemberID: req.ReviewerID})
+	if err != nil {
+		return err
+	}
+	if !a.Member.Enabled {
+		return invalid("reviewer is disabled")
+	}
+	appointment, err := fixedAppointment(r, req.ReviewerID, req.AppointmentRevisionID)
+	if err != nil {
+		return err
+	}
+	if appointment.CurrentRevisionID != req.AppointmentRevisionID || appointment.RevokedAt != nil || appointment.MemberID != req.ReviewerID {
+		return deliveryError(domain.ErrInputChanged, "reviewer appointment revoked or changed")
+	}
+	id, err := newID("T-")
+	if err != nil {
+		return err
+	}
+	review := domain.TaskDocument{Task: domain.Task{
+		ID: domain.TaskID(id), Kind: domain.TaskKindReview, ProjectID: source.Task.ProjectID,
+		ParentTaskID: source.Task.ID, TargetSubmissionID: sub.ID, FileScope: []string{},
+		Title: req.Title, Inputs: []domain.FixedRef{{SubmissionID: sub.ID}, {RevisionID: sub.ReportRevisionID}},
+	}, Goal: req.Goal, AcceptanceCriteria: req.AcceptanceCriteria}
+	if strings.TrimSpace(review.Task.Title) == "" {
+		review.Task.Title = source.Task.Title + " · 评审"
+	}
+	if strings.TrimSpace(review.Goal) == "" {
+		review.Goal = "独立核验固定交付是否满足源任务的验收标准。"
+	}
+	if len(review.AcceptanceCriteria) == 0 {
+		review.AcceptanceCriteria = []string{"提交包含评审结论、问题及验证证据的报告。"}
+	}
+	if err = validateActionSpec(r, review); err != nil {
+		return err
+	}
+	review.Task.OwnerMemberID, review.Task.AppointmentRevisionID = req.ReviewerID, req.AppointmentRevisionID
+	now := time.Now().UTC()
+	cid, err := actionChange(r, cmd, source, "create_review", "", now, domain.FixedRef{SubmissionID: sub.ID})
+	if err != nil {
+		return err
+	}
+	source.Task.BusinessState = domain.BusinessReviewing
+	if err = persistAction(r, cmd, source, cid, "create_review", "", nil, "", now); err != nil {
+		return err
+	}
+	reviewChange, err := publishTaskNode(r, cmd, review, now)
+	if err != nil || !req.AssignReview {
+		return err
+	}
+	return assignTask(r, cmd, AssignTaskRequest{TaskID: review.Task.ID, MemberID: req.ReviewerID,
+		AppointmentRevisionID: req.AppointmentRevisionID, UnknownQuotaAck: req.UnknownQuotaAck, QuotaEstimate: req.QuotaEstimate}, reviewChange, false)
+}
+
 func (s *Service) verifyReviewTarget(ctx context.Context, req CreateReviewTaskRequest) error {
+	if req.SubmissionID == "" || req.ReviewerID == "" || req.AppointmentRevisionID == "" {
+		return invalid("submission, reviewer and fixed appointment are required")
+	}
 	closure := store.NewReferenceClosure()
 	err := s.transactions.View(ctx, func(r store.ReadRepository) error {
 		refs := []domain.FixedRef{{SubmissionID: req.SubmissionID}, {RevisionID: req.AppointmentRevisionID}}

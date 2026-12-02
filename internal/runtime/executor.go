@@ -21,6 +21,7 @@ type RunExecutor struct {
 	Processes              *ProcessManager
 	DataDir                string
 	Submitter              CandidateSubmitter
+	DraftSubmitter         AssistantDraftSubmitter
 	ContextBuilder         ContextPackBuilder
 	ContextBudget          domain.ContextPackBudget
 	ContextForbiddenValues []string
@@ -50,14 +51,16 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 	defer x.mu.Unlock()
 	inquiry := run.Purpose == domain.RunPurposeInquire
 	review := run.Purpose == domain.RunPurposeReview
-	if x.closed || x.ContextBuilder == nil || (!inquiry && x.Submitter == nil) || x.OnHelpBlock == nil {
+	draft := run.Purpose == domain.RunPurposeDraft
+	taskRuntimeReady := x.ContextBuilder != nil && (inquiry || x.Submitter != nil) && x.OnHelpBlock != nil
+	if x.closed || draft && x.DraftSubmitter == nil || !draft && !taskRuntimeReady {
 		return handle, &LaunchError{Err: &domain.AppError{Code: domain.ErrNotReady}, NotStarted: true}
 	}
 	var task domain.Task
 	var member domain.Member
 	var binding *domain.ProjectBinding
 	var target domain.Submission
-	fence := domain.Fence{TaskID: run.TaskID, RunID: run.ID, MemberID: run.MemberID, TaskRevisionID: run.TaskRevisionID, SpecRevision: run.SpecRevision, AppointmentRevisionID: run.AppointmentRevisionID, LeaseEpoch: run.LeaseEpoch, ServiceGeneration: run.ServiceGeneration}
+	fence := fenceForRun(run)
 	root := ""
 	defer func() {
 		if err != nil && handle.PID == 0 {
@@ -67,7 +70,7 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 				if e != nil {
 					return e
 				}
-				if current.State == domain.RunStarting || review && current.State == domain.RunStopping && current.ProcessIdentity == nil {
+				if current.State == domain.RunStarting || (review || draft) && current.State == domain.RunStopping && current.ProcessIdentity == nil {
 					prior := current.State
 					now := time.Now().UTC()
 					current.State = domain.RunFailed
@@ -97,9 +100,11 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 	}()
 	err = x.Transactions.View(ctx, func(r store.ReadRepository) error {
 		var e error
-		task, e = r.Task(run.TaskID)
-		if e != nil {
-			return e
+		if !draft {
+			task, e = r.Task(run.TaskID)
+			if e != nil {
+				return e
+			}
 		}
 		a, e := r.Authority(domain.AuthorityQuery{MemberID: run.MemberID})
 		if e != nil {
@@ -133,8 +138,13 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 		err = e
 		return
 	}
-	spec := domain.RunSpec{RunID: run.ID, Purpose: run.Purpose, Fence: fence, CLI: member.CLIConfig, DraftDir: paths.RootDir, ReadOnly: inquiry, ContextRefs: run.ContextRefs, ContextForbiddenValues: x.ContextForbiddenValues}
-	if _, err = MaterializeContextPack(ctx, x.Transactions, x.Objects, x.ContextBuilder, spec, paths, x.ContextBudget); err != nil {
+	spec := domain.RunSpec{RunID: run.ID, Purpose: run.Purpose, Fence: fence, CLI: member.CLIConfig, DraftDir: paths.RootDir, ReadOnly: inquiry || draft, ContextRefs: run.ContextRefs, ContextForbiddenValues: x.ContextForbiddenValues}
+	if draft {
+		err = x.materializeDraftRequest(ctx, run, paths)
+	} else {
+		_, err = MaterializeContextPack(ctx, x.Transactions, x.Objects, x.ContextBuilder, spec, paths, x.ContextBudget)
+	}
+	if err != nil {
 		return
 	}
 	var copies ReviewCopyPaths
@@ -214,6 +224,9 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 	}
 	prompt := fmt.Sprintf("Read %q, %q and %q. Follow the trusted instructions and use the manifest to locate fixed input files.\n",
 		filepath.ToSlash(filepath.Join(paths.InDir, "instructions.md")), filepath.ToSlash(filepath.Join(paths.InDir, "protocol.json")), filepath.ToSlash(filepath.Join(paths.InDir, "context_manifest.json")))
+	if draft {
+		prompt = draftPrompt(paths)
+	}
 	if review {
 		prompt += fmt.Sprintf("Read %q for the frozen manifest, read-only review copy, writable test copy and optional diff. Run tests only in the test copy when present, and put evidence for delivery in out/.\n",
 			filepath.ToSlash(filepath.Join(paths.InDir, "review_copies.json")))
@@ -238,6 +251,10 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		stopped, _ := x.Processes.StopTree(stopCtx, handle)
+		if draft {
+			_ = x.finishDraftRun(context.WithoutCancel(ctx), spec, &handle, stopped, err, nil, 0)
+			_ = x.Processes.Forget(handle)
+		}
 		if review {
 			_ = x.finishReviewRun(context.WithoutCancel(ctx), spec, &handle, stopped, err)
 			_ = x.Processes.Forget(handle)
@@ -245,7 +262,14 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 		return
 	}
 	x.workers.Add(1)
-	go func() { defer x.workers.Done(); x.collect(ctx, spec, paths, handle, base, copies) }()
+	go func() {
+		defer x.workers.Done()
+		if draft {
+			x.collectAssistantDraft(ctx, spec, paths, adapter, handle, prompt)
+			return
+		}
+		x.collect(ctx, spec, paths, handle, base, copies)
+	}()
 	return
 }
 func (x *RunExecutor) collect(ctx context.Context, spec domain.RunSpec, paths RunDraftPaths, handle domain.ProcessHandle, base string, copies ReviewCopyPaths) {
@@ -396,7 +420,7 @@ func (x *RunExecutor) finishInquiry(ctx context.Context, spec domain.RunSpec, ex
 }
 
 func releaseRunLease(r store.TxRepository, run domain.Run) error {
-	if run.TaskID == "" {
+	if run.TaskID == "" || run.Purpose == domain.RunPurposeDraft {
 		return nil
 	}
 	a, err := r.Authority(domain.AuthorityQuery{TaskID: run.TaskID})

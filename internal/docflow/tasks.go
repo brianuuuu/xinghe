@@ -352,7 +352,8 @@ func proposeDecomposition(r store.TxRepository, cmd domain.CommandContext, paren
 	d := domain.AssistantDraft{
 		ID: domain.DecisionID(id), TaskID: parent.ID, MemberID: a.AssistantPolicy.MemberID, PolicyVersion: a.AssistantPolicy.Version,
 		Kind: domain.AssistantDraftKindActionProposal, Status: domain.AssistantDraftStatusPendingConfirm, Action: "decompose", Intent: intent,
-		BaseRefs: []domain.VersionExpectation{{DocType: taskDocType(parent), DocID: string(parent.ID), RevisionID: parent.CurrentRevisionID, CurrentRevision: parent.CurrentRevision, SpecRevision: parent.SpecRevision, SubmissionID: parent.ActiveSubmissionID}},
+		Payload:  []byte(`{}`),
+		BaseRefs: []domain.VersionExpectation{policyRef(a.AssistantPolicy.Version), taskBaseRef(parent)},
 		Version:  1, CreatedAt: now,
 	}
 	change := domain.Change{ID: domain.ChangeID(cid), PrincipalID: cmd.PrincipalID, Action: "propose_decompose", EntityType: domain.DocTypeTask, EntityID: id, BeforeRefs: []domain.FixedRef{{RevisionID: parent.CurrentRevisionID}}, RequestSHA256: cmd.RequestSHA256, CreatedAt: now}

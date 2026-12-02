@@ -19,10 +19,11 @@ type assignmentFields struct {
 	MemberID              domain.MemberID   `json:"member_id"`
 	AppointmentRevisionID domain.RevisionID `json:"appointment_revision_id"`
 	UnknownQuotaAck       bool              `json:"unknown_quota_ack"`
+	QuotaEstimate         *float64          `json:"quota_estimate"`
 }
 
 func (b assignmentFields) domain() docflow.AssignTaskRequest {
-	return docflow.AssignTaskRequest{MemberID: b.MemberID, AppointmentRevisionID: b.AppointmentRevisionID, UnknownQuotaAck: b.UnknownQuotaAck}
+	return docflow.AssignTaskRequest{MemberID: b.MemberID, AppointmentRevisionID: b.AppointmentRevisionID, UnknownQuotaAck: b.UnknownQuotaAck, QuotaEstimate: b.QuotaEstimate}
 }
 func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.AdminSession, p []string) bool {
 	if p[0] == "artifacts" {
@@ -128,6 +129,7 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 		MemberID              domain.MemberID
 		AppointmentRevisionID domain.RevisionID
 		UnknownQuotaAck       bool
+		QuotaEstimate         *float64
 		SpecPatch             *docflow.TaskSpecPatch
 		Spec                  *docflow.TaskSpecPatch
 		ProjectID             *domain.ProjectID
@@ -200,11 +202,11 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 	}
 	switch action {
 	case "inquire":
-		v, err := s.cfg.Flow.InquireTask(r.Context(), cmd, docflow.InquireTaskRequest{TaskID: id, Mode: b.Mode, MemberID: b.MemberID, TargetType: targetType, TargetID: b.TargetID, SenderType: sender, SenderTypeProvided: len(b.SenderType) != 0, Body: b.Body, Refs: b.Refs, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, AppointmentRevisionID: b.AppointmentRevisionID, UnknownQuotaAck: b.UnknownQuotaAck})
+		v, err := s.cfg.Flow.InquireTask(r.Context(), cmd, docflow.InquireTaskRequest{TaskID: id, Mode: b.Mode, MemberID: b.MemberID, TargetType: targetType, TargetID: b.TargetID, SenderType: sender, SenderTypeProvided: len(b.SenderType) != 0, Body: b.Body, Refs: b.Refs, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, AppointmentRevisionID: b.AppointmentRevisionID, UnknownQuotaAck: b.UnknownQuotaAck, QuotaEstimate: b.QuotaEstimate})
 		s.commitResponse(w, r, 200, v.CommitResult, err)
 		return true
 	case "messages":
-		v, err := s.cfg.Flow.SendMessage(r.Context(), cmd, docflow.SendMessageRequest{TaskID: id, Directive: b.Directive, TargetType: targetType, TargetID: b.TargetID, TargetMemberID: b.TargetMemberID, SenderType: sender, SenderTypeProvided: len(b.SenderType) != 0, Body: b.Body, Refs: b.Refs, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, AppointmentRevisionID: b.AppointmentRevisionID, UnknownQuotaAck: b.UnknownQuotaAck, SpecPatch: b.SpecPatch, ResolveBlock: b.ResolveBlock, EvidenceRefs: b.EvidenceRefs, SubmissionID: b.SubmissionID, Reason: b.Reason, RequiredChanges: b.RequiredChanges, CancelChildren: b.CancelChildren})
+		v, err := s.cfg.Flow.SendMessage(r.Context(), cmd, docflow.SendMessageRequest{TaskID: id, Directive: b.Directive, TargetType: targetType, TargetID: b.TargetID, TargetMemberID: b.TargetMemberID, SenderType: sender, SenderTypeProvided: len(b.SenderType) != 0, Body: b.Body, Refs: b.Refs, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, AppointmentRevisionID: b.AppointmentRevisionID, UnknownQuotaAck: b.UnknownQuotaAck, QuotaEstimate: b.QuotaEstimate, SpecPatch: b.SpecPatch, ResolveBlock: b.ResolveBlock, EvidenceRefs: b.EvidenceRefs, SubmissionID: b.SubmissionID, Reason: b.Reason, RequiredChanges: b.RequiredChanges, CancelChildren: b.CancelChildren})
 		result, e = v.CommitResult, err
 	case "publish":
 		version := b.DraftVersion
@@ -213,7 +215,7 @@ func (s *Server) extraRoute(w http.ResponseWriter, r *http.Request, a store.Admi
 		}
 		result, e = s.cfg.Flow.PublishTaskDraft(r.Context(), cmd, docflow.PublishTaskDraftRequest{TaskID: id, DraftID: b.DraftID, DraftVersion: version, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, Assign: b.Assign, Assignment: b.Assignment.domain()})
 	case "assign":
-		result, e = s.cfg.Flow.AssignTask(r.Context(), cmd, docflow.AssignTaskRequest{TaskID: id, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, MemberID: b.MemberID, AppointmentRevisionID: b.AppointmentRevisionID, UnknownQuotaAck: b.UnknownQuotaAck})
+		result, e = s.cfg.Flow.AssignTask(r.Context(), cmd, docflow.AssignTaskRequest{TaskID: id, ExpectedRevision: b.ExpectedRevision, ExpectedSpecRevision: b.ExpectedSpecRevision, MemberID: b.MemberID, AppointmentRevisionID: b.AppointmentRevisionID, UnknownQuotaAck: b.UnknownQuotaAck, QuotaEstimate: b.QuotaEstimate})
 	case "supplement":
 		if b.ProjectID != nil {
 			result, e = s.cfg.Flow.MoveTaskSubtree(r.Context(), cmd, docflow.MoveTaskSubtreeRequest{TaskBaseline: base, ProjectID: *b.ProjectID})

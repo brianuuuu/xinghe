@@ -1,6 +1,8 @@
-package star
+package domain
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"regexp"
 	"slices"
@@ -19,7 +21,7 @@ var contextCredentialPatterns = []*regexp.Regexp{
 
 var hexCredentialRun = regexp.MustCompile(`[0-9a-f]{64,}`)
 
-func contextCredentialScrubber(disallowed, credentialHashes []string) func(string) string {
+func ContextCredentialScrubber(disallowed, credentialHashes []string) func(string) string {
 	const redacted = "[REDACTED]"
 	var literals []string
 	for _, value := range disallowed {
@@ -46,7 +48,8 @@ func contextCredentialScrubber(disallowed, credentialHashes []string) func(strin
 			// Admin sessions and CSRF tokens use 32 random bytes in lowercase hex.
 			value = hexCredentialRun.ReplaceAllStringFunc(value, func(run string) string {
 				for i := 0; i+64 <= len(run); i++ {
-					if hashes[contextHash([]byte(run[i:i+64]))] {
+					digest := sha256.Sum256([]byte(run[i : i+64]))
+					if hashes[hex.EncodeToString(digest[:])] {
 						return redacted
 					}
 				}

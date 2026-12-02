@@ -268,82 +268,86 @@ func (s *Service) publishManualTask(ctx context.Context, cmd domain.CommandConte
 		d.Task.Inputs = append(d.Task.Inputs, domain.FixedRef{ObjectHash: ref.SHA256})
 	}
 	return s.transactions.Transact(ctx, cmd, func(r store.TxRepository) error {
-		if err := authorize(r, cmd); err != nil {
-			return err
-		}
-		if childOf != "" {
-			parent, err := actionTask(r, cmd, childOf)
-			if err != nil {
-				return err
-			}
-			if d.Task.ParentTaskID != "" && d.Task.ParentTaskID != childOf {
-				return invalid("spec parent differs from the requested parent")
-			}
-			d.Task.ParentTaskID = childOf
-			d.Task.ProjectID = parent.Task.ProjectID
-		}
-		d.Task.ID = ""
-		var draft *domain.TaskDraft
-		if req.DraftID != "" {
-			a, err := r.Authority(domain.AuthorityQuery{TaskDraftID: req.DraftID})
-			if err != nil {
-				return err
-			}
-			draft = a.TaskDraft
-			normalizeDraft(draft)
-			if draft.Status != domain.TaskDraftStatusEditing {
-				return deliveryError(domain.ErrInvalidTransition, "draft is not editable")
-			}
-			if draft.TaskID != "" || draft.ProjectID != d.Task.ProjectID || draft.ParentTaskID != "" && draft.ParentTaskID != d.Task.ParentTaskID {
-				return invalid("draft task, project or parent differs from publication")
-			}
-			d.Task.ID = draft.Draft.Task.ID
-		}
-		if err := activeProject(r, d.Task.ProjectID); err != nil {
-			return err
-		}
-		if err := checkTaskParent(r, d.Task); err != nil {
-			return err
-		}
-		docs, err := publicationNodes(d, req.AcceptanceNode)
+		return publishManualTask(r, cmd, req, d, childOf)
+	})
+}
+
+func publishManualTask(r store.TxRepository, cmd domain.CommandContext, req PublishManualTaskRequest, d domain.TaskDocument, childOf domain.TaskID) error {
+	if err := authorize(r, cmd); err != nil {
+		return err
+	}
+	if childOf != "" {
+		parent, err := actionTask(r, cmd, childOf)
 		if err != nil {
 			return err
 		}
-		tasks := make([]domain.Task, len(docs))
-		for i, doc := range docs {
-			if err = validateTaskSpec(r, doc); err != nil {
-				return err
-			}
-			tasks[i] = doc.Task
+		if d.Task.ParentTaskID != "" && d.Task.ParentTaskID != childOf {
+			return invalid("spec parent differs from the requested parent")
 		}
-		if err = ValidateTaskDAG(r, d.Task.ProjectID, tasks...); err != nil {
+		d.Task.ParentTaskID = childOf
+		d.Task.ProjectID = parent.Task.ProjectID
+	}
+	d.Task.ID = ""
+	var draft *domain.TaskDraft
+	if req.DraftID != "" {
+		a, err := r.Authority(domain.AuthorityQuery{TaskDraftID: req.DraftID})
+		if err != nil {
 			return err
 		}
-		now := time.Now().UTC()
-		for _, doc := range docs {
-			cid, err := publishTaskNode(r, cmd, doc, now)
-			if err != nil {
+		draft = a.TaskDraft
+		normalizeDraft(draft)
+		if draft.Status != domain.TaskDraftStatusEditing {
+			return deliveryError(domain.ErrInvalidTransition, "draft is not editable")
+		}
+		if draft.TaskID != "" || draft.ProjectID != d.Task.ProjectID || draft.ParentTaskID != "" && draft.ParentTaskID != d.Task.ParentTaskID {
+			return invalid("draft task, project or parent differs from publication")
+		}
+		d.Task.ID = draft.Draft.Task.ID
+	}
+	if err := activeProject(r, d.Task.ProjectID); err != nil {
+		return err
+	}
+	if err := checkTaskParent(r, d.Task); err != nil {
+		return err
+	}
+	docs, err := publicationNodes(d, req.AcceptanceNode)
+	if err != nil {
+		return err
+	}
+	tasks := make([]domain.Task, len(docs))
+	for i, doc := range docs {
+		if err = validateTaskSpec(r, doc); err != nil {
+			return err
+		}
+		tasks[i] = doc.Task
+	}
+	if err = ValidateTaskDAG(r, d.Task.ProjectID, tasks...); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	for _, doc := range docs {
+		cid, err := publishTaskNode(r, cmd, doc, now)
+		if err != nil {
+			return err
+		}
+		if req.Assign && (len(docs) == 1 || doc.Task.Kind == domain.TaskKindExecution) {
+			assignment := req.Assignment
+			assignment.TaskID = doc.Task.ID
+			if err = assignTask(r, cmd, assignment, cid, false); err != nil {
 				return err
 			}
-			if req.Assign && (len(docs) == 1 || doc.Task.Kind == domain.TaskKindExecution) {
-				assignment := req.Assignment
-				assignment.TaskID = doc.Task.ID
-				if err = assignTask(r, cmd, assignment, cid, false); err != nil {
-					return err
-				}
-			}
 		}
-		if draft != nil {
-			draft.TaskID = docs[0].Task.ID
-			draft.ParentTaskID = d.Task.ParentTaskID
-			normalizeDraft(draft)
-			draft.Status = domain.TaskDraftStatusPublished
-			draft.Version++
-			draft.UpdatedAt = now
-			return r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateTaskDraft, TaskDraft: draft})
-		}
-		return nil
-	})
+	}
+	if draft != nil {
+		draft.TaskID = docs[0].Task.ID
+		draft.ParentTaskID = d.Task.ParentTaskID
+		normalizeDraft(draft)
+		draft.Status = domain.TaskDraftStatusPublished
+		draft.Version++
+		draft.UpdatedAt = now
+		return r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateTaskDraft, TaskDraft: draft})
+	}
+	return nil
 }
 
 func publishTaskNode(r store.TxRepository, cmd domain.CommandContext, d domain.TaskDocument, now time.Time) (domain.ChangeID, error) {

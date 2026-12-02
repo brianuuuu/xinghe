@@ -19,6 +19,7 @@ type ReadRepository interface {
 	SubmissionByRun(domain.RunID) (*domain.Submission, error)
 	WorkdirLock(string) (*domain.WorkdirLock, error)
 	RunEvent(domain.RunID, int64) (*domain.RunEvent, error)
+	RuntimeAuditExists(domain.AuditID) (bool, error)
 	ServiceGeneration() (int64, error)
 	TaskOpenRunState(domain.TaskID) (domain.RunState, error)
 	ProjectBinding(domain.ProjectID) (*domain.ProjectBinding, error)
@@ -29,10 +30,15 @@ type ReadRepository interface {
 	Run(domain.RunID) (domain.Run, error)
 	Authority(domain.AuthorityQuery) (domain.AuthoritySnapshot, error)
 	List(domain.ListQuery) (domain.Page, error)
+	QuotaPool(domain.QuotaPoolID) (domain.QuotaPool, error)
+	ReservedQuota(domain.QuotaPoolID) (float64, error)
+	UsageByCause(string) (*domain.UsageRecord, error)
+	CountDecisions(domain.ProjectID, domain.TaskID, domain.AssistantDraftStatus) (int, error)
 }
 type TxRepository interface {
 	ReadRepository
 	CheckFence(domain.Fence) error
+	CheckVersions([]domain.VersionExpectation) error
 	AppendRevision(domain.Revision) error
 	AppendSubmission(domain.Submission) error
 	ApplyBusiness(domain.BusinessMutation) error
@@ -40,6 +46,9 @@ type TxRepository interface {
 	AppendChange(domain.Change) error
 	AppendOutbox(domain.OutboxEvent) error
 	SetInquirySummary(domain.InquirySummary)
+	SetDecisionResult(domain.AssistantDraft, domain.ErrorCode)
+	SetAssistantPolicyResult(domain.AssistantPolicy, int)
+	SetQuotaPoolResult(domain.QuotaPool, string)
 }
 type ObjectStore interface {
 	PutVerified(context.Context, io.Reader, domain.ObjectExpectation) (domain.ObjectRef, error)

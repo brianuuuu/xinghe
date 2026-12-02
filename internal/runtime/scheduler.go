@@ -86,7 +86,7 @@ func (s *WakeupScheduler) StepOnce(ctx context.Context) (int, error) {
 			if run.State != domain.RunQueued || run.ServiceGeneration != s.ServiceGeneration {
 				return nil
 			}
-			if err = r.CheckFence(domain.Fence{TaskID: run.TaskID, RunID: run.ID, MemberID: run.MemberID, TaskRevisionID: run.TaskRevisionID, SpecRevision: run.SpecRevision, AppointmentRevisionID: run.AppointmentRevisionID, LeaseEpoch: run.LeaseEpoch, ServiceGeneration: run.ServiceGeneration}); err != nil {
+			if err = r.CheckFence(fenceForRun(run)); err != nil {
 				return err
 			}
 			now := time.Now().UTC()
@@ -104,8 +104,8 @@ func (s *WakeupScheduler) StepOnce(ctx context.Context) (int, error) {
 		if e != nil && !staleWakeup(e) {
 			return count, e
 		}
-		if e != nil && run.Purpose == domain.RunPurposeInquire {
-			if e = s.rejectQueuedInquiry(ctx, run.ID, e); e != nil {
+		if e != nil && (run.Purpose == domain.RunPurposeInquire || run.Purpose == domain.RunPurposeDraft) {
+			if e = s.rejectQueuedReadOnlyRun(ctx, run.ID, e); e != nil {
 				return count, e
 			}
 		}
@@ -167,7 +167,7 @@ func (s *WakeupScheduler) StepOnce(ctx context.Context) (int, error) {
 	return count, e
 }
 
-func (s *WakeupScheduler) rejectQueuedInquiry(ctx context.Context, id domain.RunID, cause error) error {
+func (s *WakeupScheduler) rejectQueuedReadOnlyRun(ctx context.Context, id domain.RunID, cause error) error {
 	var app *domain.AppError
 	if !errors.As(cause, &app) {
 		return cause

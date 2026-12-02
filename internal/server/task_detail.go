@@ -28,6 +28,11 @@ func (s *Server) taskDetail(w http.ResponseWriter, r *http.Request, id domain.Ta
 			return e
 		}
 		data["children"] = pageItems(children)
+		decisions, e := repo.List(domain.ListQuery{Kind: domain.ListDecisions, TaskID: id, Limit: 200})
+		if e != nil {
+			return e
+		}
+		data["decisions"] = pageItems(decisions)
 		data["read_at_seq"] = children.ReadAtSeq
 		runs := []domain.Run{}
 		cursor := ""

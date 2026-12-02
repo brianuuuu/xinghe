@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"io"
+	"path/filepath"
 
 	"github.com/brianuuuu/xinghe/internal/domain"
 )
@@ -23,6 +24,9 @@ func (a *CodexAdapter) Start(ctx context.Context, s domain.RunSpec, input io.Rea
 	}
 	if s.ReadOnly {
 		args = append(args, "-s", "read-only")
+	}
+	if s.Purpose == domain.RunPurposeDraft {
+		args = append(args, "--output-last-message", filepath.Join(s.DraftDir, "out", "draft.json"))
 	}
 	args = append(args, "-")
 	return a.start(ctx, s, input, args)

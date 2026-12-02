@@ -213,7 +213,7 @@ func (r *readRepository) Authority(q domain.AuthorityQuery) (a domain.AuthorityS
 	return
 }
 
-func (r *repository) checkVersions(expectations []domain.VersionExpectation) error {
+func (r *repository) CheckVersions(expectations []domain.VersionExpectation) error {
 	for _, e := range expectations {
 		if e.CurrentRevision < 0 || e.SpecRevision < 0 || (e.Target == "" && e.Version != 0) || (e.Target != "" && e.DocType != "") {
 			return problem(domain.ErrInvalidRequest, "invalid version expectation")
@@ -319,24 +319,8 @@ func (r *repository) CheckFence(f domain.Fence) (err error) {
 	if f.ServiceGeneration != gen {
 		return problem(domain.ErrLeaseLost, "service generation changed")
 	}
-	if f.TaskID == "" {
-		if f.PolicyVersion <= 0 {
-			return problem(domain.ErrInvalidRequest, "taskless fence requires policy")
-		}
-		a, e := r.Authority(domain.AuthorityQuery{RunID: f.RunID})
-		if e != nil {
-			return e
-		}
-		if a.AssistantPolicy.Version != f.PolicyVersion {
-			return problem(domain.ErrVersionConflict, "assistant policy changed")
-		}
-		if a.Run == nil || a.Run.TaskID != "" || a.Run.Purpose != domain.RunPurposeDraft || a.Run.AuthorizationChangeID != f.AuthorizationChangeID || a.Run.ServiceGeneration != gen || a.Run.MemberID != f.MemberID || a.Run.State.IsTerminal() || a.Run.State == domain.RunUnknown {
-			return problem(domain.ErrLeaseLost, "assistant authorization changed")
-		}
-		if a.AssistantPolicy.MemberID != f.MemberID || a.AssistantPolicy.AppointmentRevisionID != a.Run.AppointmentRevisionID {
-			return problem(domain.ErrVersionConflict, "assistant assignment changed")
-		}
-		return nil
+	if f.TaskID == "" || f.PolicyVersion != 0 {
+		return r.checkDraftFence(f, gen)
 	}
 	a, e := r.Authority(domain.AuthorityQuery{TaskID: f.TaskID})
 	if e != nil {
@@ -427,7 +411,7 @@ func (r *readRepository) TaskOpenRunState(id domain.TaskID) (state domain.RunSta
 	if !r.active {
 		return "", problem(domain.ErrInvalidRequest, "repository expired")
 	}
-	err = r.q.QueryRowContext(r.ctx, "SELECT state FROM runs WHERE task_id=? AND state NOT IN ('exited','failed') ORDER BY CASE WHEN state='unknown' THEN 0 ELSE 1 END LIMIT 1", id).Scan(&state)
+	err = r.q.QueryRowContext(r.ctx, "SELECT state FROM runs WHERE task_id=? AND purpose!='draft' AND state NOT IN ('exited','failed') ORDER BY CASE WHEN state='unknown' THEN 0 ELSE 1 END LIMIT 1", id).Scan(&state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

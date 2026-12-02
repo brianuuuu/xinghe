@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/brianuuuu/xinghe/internal/domain"
-	"github.com/brianuuuu/xinghe/internal/member"
 	"github.com/brianuuuu/xinghe/internal/star"
 	"github.com/brianuuuu/xinghe/internal/store"
 )
@@ -26,6 +25,7 @@ type InquireTaskRequest struct {
 	ExpectedRevision, ExpectedSpecRevision int64
 	AppointmentRevisionID                  domain.RevisionID
 	UnknownQuotaAck                        bool
+	QuotaEstimate                          *float64
 }
 
 type InquireTaskResult struct{ domain.CommitResult }
@@ -43,6 +43,7 @@ type SendMessageRequest struct {
 	ExpectedRevision, ExpectedSpecRevision int64
 	AppointmentRevisionID                  domain.RevisionID
 	UnknownQuotaAck                        bool
+	QuotaEstimate                          *float64
 	SpecPatch                              *TaskSpecPatch
 	ResolveBlock                           bool
 	EvidenceRefs                           []domain.FixedRef
@@ -181,63 +182,69 @@ func (s *Service) InquireTask(ctx context.Context, cmd domain.CommandContext, re
 		}
 	}
 	result.CommitResult, err = s.transactions.Transact(ctx, cmd, func(r store.TxRepository) error {
-		if e := authorize(r, cmd); e != nil {
-			return e
-		}
-		if e := validateDirectiveMessage(r, directive, req.MemberID, directiveMessage{}, req.Body); e != nil {
-			return e
-		}
-		a, e := r.Authority(domain.AuthorityQuery{TaskID: req.TaskID, MemberID: req.MemberID})
-		if e != nil {
-			return e
-		}
-		t := *a.Task
-		v, e := r.Revision(t.CurrentRevisionID)
-		if e != nil {
-			return e
-		}
-		id, e := newID("CH-")
-		if e != nil {
-			return e
-		}
-		now := time.Now().UTC()
-		cid := domain.ChangeID(id)
-		refs := append([]domain.FixedRef{{RevisionID: t.CurrentRevisionID}}, req.Refs...)
-		if e = r.AppendChange(domain.Change{ID: cid, PrincipalID: cmd.PrincipalID, Action: string(directive), EntityType: v.DocType, EntityID: string(t.ID), BeforeRefs: refs, RequestSHA256: cmd.RequestSHA256, CreatedAt: now}); e != nil {
-			return e
-		}
-		var run domain.Run
-		topics := []domain.OutboxTopic{domain.OutboxTopicSSEBroadcast, domain.OutboxTopicExportRevision}
-		if wake {
-			run, e = authorizeInquiryRun(r, a, req, cid, now)
-			if e != nil {
-				return e
-			}
-			refs = append(refs, domain.FixedRef{RevisionID: run.AppointmentRevisionID})
-			topics = append(topics, domain.OutboxTopicRuntimeWakeup)
-		}
-		summary, e := inquirySummary(r, t, req.MemberID)
-		if e != nil {
-			return e
-		}
-		r.SetInquirySummary(summary)
-		body := req.Body
-		if !wake {
-			body = strings.TrimSpace(body + "\n\n" + summary.Text)
-		}
-		msg := domain.Message{ID: domain.MessageID("MSG-" + id), TaskID: t.ID, SenderType: domain.SenderTypeAdmin, SenderID: string(cmd.PrincipalID), TargetType: domain.TargetTypeMember, TargetID: string(req.MemberID), Directive: directive, Body: body, Refs: refs, RunID: run.ID, ChangeID: cid, CreatedAt: now}
-		if e = r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateMessage, Message: &msg}); e != nil {
-			return e
-		}
-		for _, topic := range topics {
-			if e = r.AppendOutbox(domain.OutboxEvent{CauseID: id + "/" + string(topic) + "/" + string(t.ID), Topic: topic, EventType: "task.updated", AggregateType: "task", AggregateID: string(t.ID), Payload: domain.OutboxPayload{ChangeID: cid, RevisionID: t.CurrentRevisionID, Revision: t.CurrentRevision, RunID: run.ID, ServiceGeneration: run.ServiceGeneration}, CreatedAt: now}); e != nil {
-				return e
-			}
-		}
-		return nil
+		return inquireTask(r, cmd, req)
 	})
 	err = s.auditRouting(ctx, cmd.PrincipalID, string(req.TaskID), "", err, false)
 	return
+}
+
+func inquireTask(r store.TxRepository, cmd domain.CommandContext, req InquireTaskRequest) error {
+	directive := domain.DirectiveKind("inquire_" + req.Mode)
+	wake := directive == domain.DirectiveInquireWake
+	if e := authorize(r, cmd); e != nil {
+		return e
+	}
+	if e := validateDirectiveMessage(r, directive, req.MemberID, directiveMessage{}, req.Body); e != nil {
+		return e
+	}
+	a, e := r.Authority(domain.AuthorityQuery{TaskID: req.TaskID, MemberID: req.MemberID})
+	if e != nil {
+		return e
+	}
+	t := *a.Task
+	v, e := r.Revision(t.CurrentRevisionID)
+	if e != nil {
+		return e
+	}
+	id, e := newID("CH-")
+	if e != nil {
+		return e
+	}
+	now := time.Now().UTC()
+	cid := domain.ChangeID(id)
+	refs := append([]domain.FixedRef{{RevisionID: t.CurrentRevisionID}}, req.Refs...)
+	if e = r.AppendChange(domain.Change{ID: cid, PrincipalID: cmd.PrincipalID, Action: string(directive), EntityType: v.DocType, EntityID: string(t.ID), BeforeRefs: refs, RequestSHA256: cmd.RequestSHA256, CreatedAt: now}); e != nil {
+		return e
+	}
+	var run domain.Run
+	topics := []domain.OutboxTopic{domain.OutboxTopicSSEBroadcast, domain.OutboxTopicExportRevision}
+	if wake {
+		run, e = authorizeInquiryRun(r, a, req, cid, now)
+		if e != nil {
+			return e
+		}
+		refs = append(refs, domain.FixedRef{RevisionID: run.AppointmentRevisionID})
+		topics = append(topics, domain.OutboxTopicRuntimeWakeup)
+	}
+	summary, e := inquirySummary(r, t, req.MemberID)
+	if e != nil {
+		return e
+	}
+	r.SetInquirySummary(summary)
+	body := req.Body
+	if !wake {
+		body = strings.TrimSpace(body + "\n\n" + summary.Text)
+	}
+	msg := domain.Message{ID: domain.MessageID("MSG-" + id), TaskID: t.ID, SenderType: domain.SenderTypeAdmin, SenderID: string(cmd.PrincipalID), TargetType: domain.TargetTypeMember, TargetID: string(req.MemberID), Directive: directive, Body: body, Refs: refs, RunID: run.ID, ChangeID: cid, CreatedAt: now}
+	if e = r.ApplyBusiness(domain.BusinessMutation{Kind: domain.BusinessMutateMessage, Message: &msg}); e != nil {
+		return e
+	}
+	for _, topic := range topics {
+		if e = r.AppendOutbox(domain.OutboxEvent{CauseID: id + "/" + string(topic) + "/" + string(t.ID), Topic: topic, EventType: "task.updated", AggregateType: "task", AggregateID: string(t.ID), Payload: domain.OutboxPayload{ChangeID: cid, RevisionID: t.CurrentRevisionID, Revision: t.CurrentRevision, RunID: run.ID, ServiceGeneration: run.ServiceGeneration}, CreatedAt: now}); e != nil {
+			return e
+		}
+	}
+	return nil
 }
 
 func authorizeInquiryRun(r store.TxRepository, a domain.AuthoritySnapshot, req InquireTaskRequest, cid domain.ChangeID, now time.Time) (domain.Run, error) {
@@ -255,14 +262,8 @@ func authorizeInquiryRun(r store.TxRepository, a domain.AuthoritySnapshot, req I
 	if appointment == "" {
 		return domain.Run{}, invalid("fixed appointment revision required")
 	}
-	ap, err := fixedAppointment(r, req.MemberID, appointment)
+	poolID, estimate, err := checkAssignEligibility(r, a, appointment, req.QuotaEstimate, req.UnknownQuotaAck)
 	if err != nil {
-		return domain.Run{}, err
-	}
-	if req.AppointmentRevisionID == "" && ap.RevokedAt != nil {
-		return domain.Run{}, invalid("fixed appointment revision required")
-	}
-	if err = member.CheckAssignEligibility(*a.Member, a.QuotaPool, ap, req.UnknownQuotaAck); err != nil {
 		return domain.Run{}, err
 	}
 	if err := requireIdleTask(r, t.ID); err != nil {
@@ -281,7 +282,7 @@ func authorizeInquiryRun(r store.TxRepository, a domain.AuthoritySnapshot, req I
 	if t.TargetSubmissionID != "" {
 		refs = append(refs, domain.FixedRef{SubmissionID: t.TargetSubmissionID})
 	}
-	run := domain.Run{ID: domain.RunID(id), TaskID: t.ID, MemberID: req.MemberID, Purpose: domain.RunPurposeInquire, State: domain.RunQueued, AuthorizationChangeID: cid, AuthorizationKey: string(cid) + "/inquire_wake/" + string(t.ID), TaskRevisionID: t.CurrentRevisionID, SpecRevision: t.SpecRevision, AppointmentRevisionID: appointment, LeaseEpoch: nextLeaseEpoch(a.Lease), ServiceGeneration: gen, ContextRefs: refs, FilterPolicy: domain.FilterPolicy{Mode: "none"}, CreatedAt: now}
+	run := domain.Run{ID: domain.RunID(id), TaskID: t.ID, MemberID: req.MemberID, Purpose: domain.RunPurposeInquire, State: domain.RunQueued, QuotaPoolID: poolID, QuotaEstimate: estimate, AuthorizationChangeID: cid, AuthorizationKey: string(cid) + "/inquire_wake/" + string(t.ID), TaskRevisionID: t.CurrentRevisionID, SpecRevision: t.SpecRevision, AppointmentRevisionID: appointment, LeaseEpoch: nextLeaseEpoch(a.Lease), ServiceGeneration: gen, ContextRefs: refs, FilterPolicy: domain.FilterPolicy{Mode: "none"}, CreatedAt: now}
 	if err = persistRunLease(r, &run, now); err != nil {
 		return domain.Run{}, err
 	}
@@ -313,7 +314,7 @@ func (s *Service) SendMessage(ctx context.Context, cmd domain.CommandContext, re
 	switch req.Directive {
 	case domain.DirectiveInquireStatic, domain.DirectiveInquireWake:
 		mode := strings.TrimPrefix(string(req.Directive), "inquire_")
-		v, e := s.InquireTask(ctx, cmd, InquireTaskRequest{TaskID: req.TaskID, Mode: mode, MemberID: req.TargetMemberID, TargetType: req.TargetType, TargetID: req.TargetID, SenderType: req.SenderType, SenderTypeProvided: req.SenderTypeProvided, Body: req.Body, Refs: req.Refs, ExpectedRevision: req.ExpectedRevision, ExpectedSpecRevision: req.ExpectedSpecRevision, AppointmentRevisionID: req.AppointmentRevisionID, UnknownQuotaAck: req.UnknownQuotaAck})
+		v, e := s.InquireTask(ctx, cmd, InquireTaskRequest{TaskID: req.TaskID, Mode: mode, MemberID: req.TargetMemberID, TargetType: req.TargetType, TargetID: req.TargetID, SenderType: req.SenderType, SenderTypeProvided: req.SenderTypeProvided, Body: req.Body, Refs: req.Refs, ExpectedRevision: req.ExpectedRevision, ExpectedSpecRevision: req.ExpectedSpecRevision, AppointmentRevisionID: req.AppointmentRevisionID, UnknownQuotaAck: req.UnknownQuotaAck, QuotaEstimate: req.QuotaEstimate})
 		return SendMessageResult{v.CommitResult}, e
 	}
 	if err = s.adminRoute(ctx, cmd, req.TaskID, req.SenderType, req.SenderTypeProvided, req.Directive, req.TargetType, req.TargetID, req.TargetMemberID); err != nil {
@@ -327,7 +328,7 @@ func (s *Service) SendMessage(ctx context.Context, cmd domain.CommandContext, re
 	msg := directiveMessage{target: req.TargetMemberID, body: req.Body, refs: req.Refs}
 	switch req.Directive {
 	case domain.DirectiveAssign:
-		result.CommitResult, err = s.AssignTask(ctx, cmd, AssignTaskRequest{TaskID: req.TaskID, MemberID: req.TargetMemberID, ExpectedRevision: req.ExpectedRevision, ExpectedSpecRevision: req.ExpectedSpecRevision, AppointmentRevisionID: req.AppointmentRevisionID, UnknownQuotaAck: req.UnknownQuotaAck, message: msg})
+		result.CommitResult, err = s.AssignTask(ctx, cmd, AssignTaskRequest{TaskID: req.TaskID, MemberID: req.TargetMemberID, ExpectedRevision: req.ExpectedRevision, ExpectedSpecRevision: req.ExpectedSpecRevision, AppointmentRevisionID: req.AppointmentRevisionID, UnknownQuotaAck: req.UnknownQuotaAck, QuotaEstimate: req.QuotaEstimate, message: msg})
 	case domain.DirectiveSupplement:
 		v, e := s.SupplementTask(ctx, cmd, SupplementTaskRequest{TaskID: req.TaskID, ExpectedRevision: req.ExpectedRevision, ExpectedSpecRevision: req.ExpectedSpecRevision, Body: req.Body, SpecPatch: req.SpecPatch, ResolveBlock: req.ResolveBlock, EvidenceRefs: req.EvidenceRefs, message: msg})
 		result.CommitResult, err = v.CommitResult, e

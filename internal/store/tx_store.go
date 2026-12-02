@@ -82,7 +82,7 @@ func (db *DB) Transact(ctx context.Context, cmd domain.CommandContext, fn func(T
 				return unavailable("reserve idempotency key", err)
 			}
 		}
-		if err := r.checkVersions(cmd.ExpectedVersions); err != nil {
+		if err := r.CheckVersions(cmd.ExpectedVersions); err != nil {
 			return err
 		}
 		if err := fn(r); err != nil {

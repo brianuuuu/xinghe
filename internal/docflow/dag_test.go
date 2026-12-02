@@ -417,7 +417,8 @@ func TestMoveTaskSubtreePreservesHistoryAndMigratesWork(t *testing.T) {
 			t.Fatal(a.Lease)
 		}
 		p, err := r.List(domain.ListQuery{Kind: domain.ListDecisions, EntityID: string(proposal.DecisionID), Limit: 1})
-		if err == nil && (len(p.Decisions) != 1 || p.Decisions[0].Status != domain.AssistantDraftStatusStale || p.Decisions[0].PolicyVersion != a.AssistantPolicy.Version || p.Decisions[0].BaseRefs[0].RevisionID != mid.CurrentRevisionID) {
+		if err == nil && (len(p.Decisions) != 1 || p.Decisions[0].Status != domain.AssistantDraftStatusStale || p.Decisions[0].PolicyVersion != a.AssistantPolicy.Version ||
+			len(p.Decisions[0].BaseRefs) != 2 || p.Decisions[0].BaseRefs[0].Target != domain.VersionAssistantPolicy || p.Decisions[0].BaseRefs[1].RevisionID != mid.CurrentRevisionID) {
 			t.Fatal(p.Decisions)
 		}
 		return err

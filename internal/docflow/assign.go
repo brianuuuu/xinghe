@@ -16,6 +16,7 @@ type AssignTaskRequest struct {
 	ExpectedRevision      int64
 	ExpectedSpecRevision  int64
 	UnknownQuotaAck       bool
+	QuotaEstimate         *float64
 	message               directiveMessage
 }
 
@@ -68,7 +69,8 @@ func assignTask(r store.TxRepository, cmd domain.CommandContext, req AssignTaskR
 	if e != nil {
 		return e
 	}
-	if e = checkAssignEligibility(r, ma, req.AppointmentRevisionID, req.UnknownQuotaAck); e != nil {
+	poolID, estimate, e := checkAssignEligibility(r, ma, req.AppointmentRevisionID, req.QuotaEstimate, req.UnknownQuotaAck)
+	if e != nil {
 		return e
 	}
 	if e = requireIdleTask(r, t.ID); e != nil {
@@ -134,7 +136,7 @@ func assignTask(r store.TxRepository, cmd domain.CommandContext, req AssignTaskR
 	if t.TargetSubmissionID != "" {
 		refs = append(refs, domain.FixedRef{SubmissionID: t.TargetSubmissionID})
 	}
-	run := domain.Run{ID: domain.RunID(runID), TaskID: t.ID, MemberID: req.MemberID, Purpose: purpose, State: domain.RunQueued, AuthorizationChangeID: cid, AuthorizationKey: string(cid) + "/assign/" + string(t.ID), TaskRevisionID: rev.ID, SpecRevision: t.SpecRevision, AppointmentRevisionID: req.AppointmentRevisionID, LeaseEpoch: epoch, ServiceGeneration: gen, ContextRefs: refs, CreatedAt: now}
+	run := domain.Run{ID: domain.RunID(runID), TaskID: t.ID, MemberID: req.MemberID, Purpose: purpose, State: domain.RunQueued, QuotaPoolID: poolID, QuotaEstimate: estimate, AuthorizationChangeID: cid, AuthorizationKey: string(cid) + "/assign/" + string(t.ID), TaskRevisionID: rev.ID, SpecRevision: t.SpecRevision, AppointmentRevisionID: req.AppointmentRevisionID, LeaseEpoch: epoch, ServiceGeneration: gen, ContextRefs: refs, CreatedAt: now}
 	if e = persistRunLease(r, &run, now); e != nil {
 		return e
 	}
@@ -154,12 +156,15 @@ func assignTask(r store.TxRepository, cmd domain.CommandContext, req AssignTaskR
 	return nil
 }
 
-func checkAssignEligibility(r store.ReadRepository, a domain.AuthoritySnapshot, appointment domain.RevisionID, ack bool) error {
+func checkAssignEligibility(r store.ReadRepository, a domain.AuthoritySnapshot, appointment domain.RevisionID, estimate *float64, ack bool) (domain.QuotaPoolID, *float64, error) {
 	ap, err := fixedAppointment(r, a.Member.ID, appointment)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
-	return member.CheckAssignEligibility(*a.Member, a.QuotaPool, ap, ack)
+	if err = member.CheckAssignEligibility(*a.Member, nil, ap, ack); err != nil {
+		return "", nil, err
+	}
+	return reserveQuota(r, a.QuotaPool, estimate, ack)
 }
 
 func fixedAppointment(r store.ReadRepository, memberID domain.MemberID, appointment domain.RevisionID) (domain.Appointment, error) {

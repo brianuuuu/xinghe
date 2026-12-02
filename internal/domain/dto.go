@@ -107,8 +107,14 @@ type CommitResult struct {
 	MessageID    MessageID       `json:",omitempty"`
 	Summary      *InquirySummary `json:",omitempty"`
 	// Persist stop diagnostics with the idempotent command response.
-	StopRunIDs    []RunID
-	RunStopStatus string
+	StopRunIDs       []RunID
+	RunStopStatus    string
+	Decision         *AssistantDraft  `json:",omitempty"`
+	DecisionConflict ErrorCode        `json:",omitempty"`
+	AssistantPolicy  *AssistantPolicy `json:",omitempty"`
+	StaleDecisions   int              `json:",omitempty"`
+	QuotaPool        *QuotaPool       `json:",omitempty"`
+	UsageRecordID    string           `json:",omitempty"`
 }
 
 type InquirySummary struct {
@@ -320,6 +326,14 @@ type Submission struct {
 	ChangeID              ChangeID
 	CreatedAt             time.Time
 }
+
+const MaxAssistantDraftBytes = 256 << 10
+
+type AssistantDraftRequest struct {
+	Intent   string
+	BaseRefs []VersionExpectation
+}
+
 type Run struct {
 	ID                    RunID
 	TaskID                TaskID
@@ -328,6 +342,10 @@ type Run struct {
 	State                 RunState
 	AuthorizationChangeID ChangeID
 	AuthorizationKey      string
+	PolicyVersion         int64
+	DraftRequest          *AssistantDraftRequest
+	QuotaPoolID           QuotaPoolID
+	QuotaEstimate         *float64
 	TaskRevisionID        RevisionID
 	SpecRevision          int64
 	AppointmentRevisionID RevisionID
@@ -416,39 +434,44 @@ const (
 	ListMembers      ListKind = "members"
 	ListMessages     ListKind = "messages"
 	ListDecisions    ListKind = "decisions"
+	ListQuotaPools   ListKind = "quota_pools"
+	ListUsageRecords ListKind = "usage_records"
 )
 
 func (v ListKind) Valid() bool {
 	switch v {
-	case ListProjectDocs, ListRoles, ListAppointments, ListTaskDrafts, ListProjects, ListTasks, ListRevisions, ListSubmissions, ListRuns, ListMembers, ListMessages, ListDecisions:
+	case ListProjectDocs, ListRoles, ListAppointments, ListTaskDrafts, ListProjects, ListTasks, ListRevisions, ListSubmissions, ListRuns, ListMembers, ListMessages, ListDecisions, ListQuotaPools, ListUsageRecords:
 		return true
 	}
 	return false
 }
 
 type ListQuery struct {
-	DraftStatus   TaskDraftStatus
-	Search        string
-	Enabled       *bool
-	Revoked       *bool
-	RoleID        RoleID
-	RunState      RunState
-	View          string
-	MessageKind   string
-	MessageRunID  RunID
-	Latest        bool
-	ParentTaskID  TaskID
-	EntityID      string
-	Archived      *bool
-	DocType       DocType
-	DocID         string
-	Kind          ListKind
-	ProjectID     ProjectID
-	TaskID        TaskID
-	MemberID      MemberID
-	BusinessState BusinessState
-	Cursor        string
-	Limit         int
+	DecisionStatus AssistantDraftStatus
+	PoolID         QuotaPoolID
+	RunPurpose     RunPurpose
+	DraftStatus    TaskDraftStatus
+	Search         string
+	Enabled        *bool
+	Revoked        *bool
+	RoleID         RoleID
+	RunState       RunState
+	View           string
+	MessageKind    string
+	MessageRunID   RunID
+	Latest         bool
+	ParentTaskID   TaskID
+	EntityID       string
+	Archived       *bool
+	DocType        DocType
+	DocID          string
+	Kind           ListKind
+	ProjectID      ProjectID
+	TaskID         TaskID
+	MemberID       MemberID
+	BusinessState  BusinessState
+	Cursor         string
+	Limit          int
 
 	ReviewSourceTaskID TaskID
 }
@@ -465,6 +488,8 @@ type Page struct {
 	Members      []Member
 	Messages     []Message
 	Decisions    []AssistantDraft
+	QuotaPools   []QuotaPool
+	UsageRecords []UsageRecord
 	NextCursor   string
 	ReadAtSeq    int64
 }
