@@ -77,7 +77,7 @@ func (a *adapter) Probe(ctx context.Context, c domain.CLIConfig) (domain.CLICapa
 		return domain.CLICapabilities{}, e
 	}
 	helpArgs := []string{"--help"}
-	required := []string{"-p", "--output-format", "--json-schema", "--model", "--add-dir"}
+	required := []string{"--input-format", "--output-format", "--json-schema", "--model", "--add-dir"}
 	if a.harness == domain.HarnessCodex {
 		helpArgs = []string{"exec", "--help"}
 		required = []string{"--output-schema", "-o"}

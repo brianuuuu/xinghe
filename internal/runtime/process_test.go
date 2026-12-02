@@ -73,7 +73,7 @@ func helper(mode string) {
 				fmt.Println(help)
 				return
 			}
-			fmt.Println("-p --output-format --json-schema --model --add-dir --output-schema -o stdin")
+			fmt.Println("--input-format --output-format --json-schema --model --add-dir --output-schema -o stdin")
 			return
 		}
 		b, _ := io.ReadAll(os.Stdin)
@@ -240,8 +240,11 @@ func TestAdapters(t *testing.T) {
 							want = append(want, "-s", "read-only")
 						}
 						want = append(want, "-")
+						if got.Input != prompt {
+							t.Fatal("Codex stdin did not preserve the prompt")
+						}
 					} else {
-						want = []string{"-p", "--output-format", "json", "--disable-slash-commands", "--model", config.Model}
+						want = []string{"--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands", "--model", config.Model}
 						if work {
 							want = append(want, "--add-dir", dir)
 						}
@@ -250,9 +253,10 @@ func TestAdapters(t *testing.T) {
 							mode = "plan"
 						}
 						want = append(want, "--mode", mode)
+						checkAntigravityStdin(t, got.Input, prompt)
 					}
-					if !reflect.DeepEqual(got.Args, want) || got.Input != prompt || !strings.EqualFold(got.Cwd, dir) {
-						t.Fatalf("argv/stdin/cwd mismatch: %v", got.Args)
+					if !reflect.DeepEqual(got.Args, want) || !strings.EqualFold(got.Cwd, dir) {
+						t.Fatalf("argv/cwd mismatch: got %q in %q, want %q in %q", got.Args, got.Cwd, want, dir)
 					}
 					stop, e := a.StopTree(ctx, h)
 					if e != nil || !stop.ConfirmedStopped {
@@ -272,19 +276,78 @@ func TestAdapters(t *testing.T) {
 	}
 }
 
+func checkAntigravityStdin(t *testing.T, input, prompt string) {
+	t.Helper()
+	if !strings.HasSuffix(input, "\n") || strings.Count(input, "\n") != 1 || strings.Contains(input, "\r") {
+		t.Fatal("Antigravity stdin must contain one newline-terminated JSON event")
+	}
+	var event struct {
+		Event   string `json:"event"`
+		Message struct {
+			Content *string `json:"content"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(input), &event); err != nil {
+		t.Fatal(err)
+	}
+	if event.Event != "user" || event.Message.Content == nil || *event.Message.Content != prompt {
+		t.Fatal("Antigravity stdin did not preserve the prompt in a user event")
+	}
+}
+
+func TestAntigravityAdapterNilInput(t *testing.T) {
+	t.Setenv("XINGHE_TEST_HELPER", "cli")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := NewProcessManager()
+	a, err := NewAdapter(domain.HarnessAntigravity, pm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := testContext(t)
+	h, err := a.Start(ctx, domain.RunSpec{CLI: domain.CLIConfig{Executable: exe}, DraftDir: t.TempDir()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pm.Forget(h)
+	out, err := pm.Wait(ctx, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ Input string }
+	if err := json.Unmarshal(out.Stdout, &got); err != nil {
+		t.Fatal(err)
+	}
+	checkAntigravityStdin(t, got.Input, "")
+}
+
 func TestProbeRejectsMissingCapabilities(t *testing.T) {
 	t.Setenv("XINGHE_TEST_HELPER", "cli")
 	exe, _ := os.Executable()
-	for _, harness := range []domain.Harness{domain.HarnessCodex, domain.HarnessAntigravity} {
-		for _, help := range []string{"stdin --output-schema-other -other", "-p --output-format --json-schema --model --add-dir --output-schema -o"} {
-			t.Setenv("XINGHE_TEST_HELP", help)
-			a, _ := NewAdapter(harness, NewProcessManager())
+	for _, tc := range []struct {
+		name       string
+		harness    domain.Harness
+		help, want string
+	}{
+		{"codex schema flag", domain.HarnessCodex, "stdin --output-schema-other -o", "missing capability --output-schema"},
+		{"codex stdin", domain.HarnessCodex, "--output-schema -o", "version or stdin capability missing"},
+		{"antigravity input flag", domain.HarnessAntigravity, "stdin -p --input-format-other --output-format --json-schema --model --add-dir", "missing capability --input-format"},
+		{"antigravity stdin", domain.HarnessAntigravity, "--input-format --output-format --json-schema --model --add-dir", "version or stdin capability missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("XINGHE_TEST_HELP", tc.help)
+			a, _ := NewAdapter(tc.harness, NewProcessManager())
 			_, err := a.Probe(testContext(t), domain.CLIConfig{Executable: exe})
 			var app *domain.AppError
 			if !errors.As(err, &app) || app.Code != domain.ErrUnsupportedCapability {
-				t.Fatalf("probe accepted missing capability: %v", err)
+				t.Fatalf("expected unsupported capability, got %v", err)
 			}
-		}
+			if app.Cause == nil || app.Cause.Error() != tc.want {
+				t.Fatalf("expected cause %q, got %v", tc.want, app.Cause)
+			}
+		})
 	}
 }
 

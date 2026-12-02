@@ -18,6 +18,36 @@ import (
 	"github.com/brianuuuu/xinghe/internal/store"
 )
 
+func TestReadAssistantDraftStdout(t *testing.T) {
+	const candidate = `{"kind":"need_clarification","questions":["需要哪个文件？"],"base_refs":[]}`
+	const init = `{"event":"init","conversation_id":"conversation"}`
+	const step = `{"event":"step_update","message":{"content":"draft in progress"}}`
+	resultEvent := func(status, response string) string {
+		return fmt.Sprintf(`{"event":"result","result":{"conversation_id":"conversation","status":%q,"response":%q,"usage":{}}}`, status, response)
+	}
+	longCandidate := strings.Replace(candidate, "需要哪个文件？", strings.Repeat("长", 30_000), 1)
+	fenced := "```json\n" + candidate + "\n```"
+	for _, tc := range []struct{ name, stdout, want string }{
+		{"Antigravity NDJSON", strings.Join([]string{init, step, resultEvent("SUCCESS", candidate), ""}, "\r\n"), candidate},
+		{"last successful result", strings.Join([]string{init, resultEvent("SUCCESS", "earlier"), step, resultEvent("SUCCESS", candidate), resultEvent("ERROR", "failed")}, "\n"), candidate},
+		{"long NDJSON line", init + "\n" + resultEvent("SUCCESS", longCandidate), longCandidate},
+		{"Antigravity JSON", fmt.Sprintf(`{"status":"SUCCESS","response":%q}`, candidate), candidate},
+		{"legacy envelope", fmt.Sprintf(`{"type":"result","result":%q}`, candidate), candidate},
+		{"plain candidate", candidate, candidate},
+		{"raw Markdown response", init + "\n" + resultEvent("SUCCESS", fenced), fenced},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := readAssistantDraft(t.Context(), RunDraftPaths{OutDir: t.TempDir()}, []byte(tc.stdout))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("candidate mismatch (got %d bytes, want %d)", len(got), len(tc.want))
+			}
+		})
+	}
+}
+
 func TestP25DraftCLI(t *testing.T) {
 	scenario := os.Getenv("XINGHE_TEST_DRAFT_CLI")
 	if scenario == "" {

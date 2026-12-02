@@ -370,10 +370,10 @@ Launcher / Workbench ──(HTTP JSON + 幂等键)──▶ server ──▶ doc
 
 | 适配项 | Codex CLI | Antigravity CLI (agy) |
 |---|---|---|
-| 非交互调用 | `codex exec` | `agy -p` |
+| 非交互调用 | `codex exec` | `agy --input-format stream-json --output-format stream-json --disable-slash-commands` |
 | 可选结构化输出 | `--output-schema <schema>` + `-o <file>` | `--output-format json --json-schema <small-schema>` |
 | 模型与目录边界 | 固定模型显式配置，按两态目录模型限定工作目录 | `--model <model>`、`--add-dir <path>`（无头模式默认不挂载工作区，契合两态目录模型）、`--mode <plan\|accept-edits\|auto>`、`--disable-slash-commands` |
-| 长提示与流 | 参数数组启动 + `stdin` 传长提示；双流并发 drain 防死锁 | 同左 |
+| 长提示与流 | 参数数组启动 + `stdin` 传长提示；双流并发 drain 防死锁 | `stdin` 写入一行 `{"event":"user","message":{"content":"<prompt>"}}` 后关闭；`stdout` 输出 NDJSON 事件，成功答复位于 `event=result` 的 `result.response`；同样并发读取 stdout 与 stderr |
 | Windows 启动与清理 | 解析原生 `.exe` 或固定 `node.exe + JS`（避开 `.ps1` shim）；`suspended` 启动加入 `kill-on-job-close` **Job Object** 后再 `resume`；记 PID + 创建时间 + Job 身份；停止超时强杀整棵进程树，无法确认即置 `unknown` 并保锁 | 同左 |
 
 ### 6.3 两态业务目录与冻结快照引擎

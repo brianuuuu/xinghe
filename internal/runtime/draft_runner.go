@@ -204,13 +204,34 @@ func readAssistantDraft(ctx context.Context, paths RunDraftPaths, stdout []byte)
 		}
 	}
 	raw := bytes.TrimSpace(stdout)
-	// Antigravity's JSON transport can wrap the final answer.
-	var event struct {
-		Type   string
-		Result string
+	type agyResult struct {
+		Status   string  `json:"status"`
+		Response *string `json:"response"`
 	}
-	if len(raw) <= domain.MaxAssistantDraftBytes && json.Unmarshal(raw, &event) == nil && event.Type == "result" && event.Result != "" {
-		raw = []byte(event.Result)
+	var response *string
+	for line := range bytes.SplitSeq(raw, []byte{'\n'}) {
+		var event struct {
+			Event  string    `json:"event"`
+			Result agyResult `json:"result"`
+		}
+		if json.Unmarshal(line, &event) == nil && event.Event == "result" && event.Result.Status == "SUCCESS" && event.Result.Response != nil {
+			response = event.Result.Response
+		}
+	}
+	if response != nil {
+		raw = []byte(*response)
+	} else {
+		var result agyResult
+		var legacy struct {
+			Type   string `json:"type"`
+			Result string `json:"result"`
+		}
+		switch {
+		case json.Unmarshal(raw, &result) == nil && result.Status == "SUCCESS" && result.Response != nil:
+			raw = []byte(*result.Response)
+		case len(raw) <= domain.MaxAssistantDraftBytes && json.Unmarshal(raw, &legacy) == nil && legacy.Type == "result" && legacy.Result != "":
+			raw = []byte(legacy.Result)
+		}
 	}
 	if len(raw) == 0 || len(raw) > domain.MaxAssistantDraftBytes {
 		return nil, invalidResult(fmt.Errorf("draft output missing or exceeds size limit"))
