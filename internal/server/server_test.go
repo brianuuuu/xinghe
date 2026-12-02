@@ -41,7 +41,7 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(e)
 	}
 	credential := RandomCredential()
-	s := New(Config{Hosts: []string{"127.0.0.1:8787"}, Origins: []string{"http://127.0.0.1:5173"}, Sessions: b.DB, Flow: docflow.NewService(b.DB, o), Probe: b.Probe, BootstrapCredential: credential})
+	s := New(Config{Hosts: []string{"127.0.0.1:8787"}, Origins: []string{"http://127.0.0.1:8173"}, Sessions: b.DB, Flow: docflow.NewService(b.DB, o), Probe: b.Probe, BootstrapCredential: credential})
 	return &fixture{s: s, b: b, dir: dir, credential: credential}
 }
 func (f *fixture) req(method, path, body, key string, cookie bool, headers map[string]string) *httptest.ResponseRecorder {
@@ -141,14 +141,14 @@ func TestSecurityBoundary(t *testing.T) {
 	f := setup(t)
 	f.login(t)
 	expect(t, f.req("GET", "/api/v1/health", "", "", false, map[string]string{"Host": "evil.test:8787"}), 403, "forbidden_host")
-	for _, origin := range []string{"http://evil.test", "null", "*", "", "http://127.0.0.1:5173.evil.test"} {
+	for _, origin := range []string{"http://evil.test", "null", "*", "", "http://127.0.0.1:8173.evil.test"} {
 		expect(t, f.req("GET", "/api/v1/health", "", "", false, map[string]string{"Origin": origin}), 403, "forbidden_origin")
 	}
 	expect(t, f.req("POST", "/api/v1/drafts", "{}", "k", true, nil), 403, "forbidden_origin")
 	for _, csrf := range []string{"", "wrong"} {
-		expect(t, f.req("POST", "/api/v1/drafts", "{}", "k", true, map[string]string{"Origin": "http://127.0.0.1:5173", "X-CSRF-Token": csrf}), 403, "forbidden")
+		expect(t, f.req("POST", "/api/v1/drafts", "{}", "k", true, map[string]string{"Origin": "http://127.0.0.1:8173", "X-CSRF-Token": csrf}), 403, "forbidden")
 	}
-	data(t, f.req("POST", "/api/v1/drafts", "{}", "good", true, map[string]string{"Origin": "http://127.0.0.1:5173", "X-CSRF-Token": f.csrf}), 201)
+	data(t, f.req("POST", "/api/v1/drafts", "{}", "good", true, map[string]string{"Origin": "http://127.0.0.1:8173", "X-CSRF-Token": f.csrf}), 201)
 	data(t, f.req("GET", "/api/v1/health", "", "", false, nil), 200)
 	data(t, f.req("GET", "/api/v1/health", "", "", true, nil), 200)
 }
@@ -160,7 +160,7 @@ func TestGenerationAndLogout(t *testing.T) {
 		t.Fatal(e)
 	}
 	expect(t, f.req("DELETE", "/api/v1/auth/session", "", "", false, nil), 428, "precondition_required")
-	v := data(t, f.req("DELETE", "/api/v1/auth/session", "", "logout", true, map[string]string{"Origin": "http://127.0.0.1:5173", "X-CSRF-Token": f.csrf}), 200)
+	v := data(t, f.req("DELETE", "/api/v1/auth/session", "", "logout", true, map[string]string{"Origin": "http://127.0.0.1:8173", "X-CSRF-Token": f.csrf}), 200)
 	at, e := f.b.DB.RevokeAdminSession(context.Background(), session.ID, time.Now().Add(time.Hour))
 	if e != nil || at.Format(time.RFC3339Nano) != v["revoked_at"] {
 		t.Fatal("revoked row must remain, timestamp immutable", at, e)

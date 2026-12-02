@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 param(
     [Parameter(Mandatory = $true, Position = 0)]
     [ValidateSet("start", "stop", "status")]
@@ -6,12 +6,11 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $addr = if ($env:XINGHE_ADDR) { $env:XINGHE_ADDR } else { "127.0.0.1:8787" }
 $dataDir = if ($env:XINGHE_DATA_DIR) { $env:XINGHE_DATA_DIR } else { Join-Path $root ".xinghe" }
-$webPort = if ($env:XINGHE_WEB_PORT) { [int]$env:XINGHE_WEB_PORT } else { 5173 }
+$webPort = if ($env:XINGHE_WEB_PORT) { [int]$env:XINGHE_WEB_PORT } else { 8173 }
 
 $binDir = Join-Path $dataDir "bin"
 $logDir = Join-Path $dataDir "logs"
@@ -98,7 +97,7 @@ function Show-LogTail([string]$LogFile) {
 function Resolve-GoExe {
     if ($env:XINGHE_GO_BIN) {
         if (-not (Test-Path -LiteralPath $env:XINGHE_GO_BIN)) {
-            throw "XINGHE_GO_BIN 指向的 Go 不存在: $($env:XINGHE_GO_BIN)"
+            throw "XINGHE_GO_BIN not found: $($env:XINGHE_GO_BIN)"
         }
         return $env:XINGHE_GO_BIN
     }
@@ -109,21 +108,21 @@ function Resolve-GoExe {
     }
     $cmd = Get-Command go -ErrorAction SilentlyContinue
     if (-not $cmd) {
-        throw "未找到 go.exe（需 Go 1.26+，可通过 XINGHE_GO_BIN 指定路径）。"
+        throw "go.exe not found (Go 1.26+ required; override via XINGHE_GO_BIN)."
     }
     return $cmd.Source
 }
 
 function Stop-One([string]$Name, [string]$PidFile) {
     if (-not (Test-Path -LiteralPath $PidFile)) {
-        Write-Host "[INFO] $Name 未在运行。"
+        Write-Host "[INFO] $Name is not running."
         return $false
     }
     $rec = Read-PidRecord $PidFile
     $proc = Get-VerifiedProcess $PidFile
     if (-not $proc) {
         if ($rec) {
-            Write-Host "[INFO] $Name 已退出或 PID 身份已变更（清理过期 PID $($rec.Pid)）。"
+            Write-Host "[INFO] $Name already exited or PID identity changed (removed stale PID $($rec.Pid))."
         }
         Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue
         return $false
@@ -136,95 +135,95 @@ function Stop-One([string]$Name, [string]$PidFile) {
         Start-Sleep -Milliseconds 150
     }
     if (Get-Process -Id $proc.Id -ErrorAction SilentlyContinue) {
-        throw "$Name（PID $($proc.Id)）未能确认退出。"
+        throw "Failed to confirm exit of $Name (PID $($proc.Id))."
     }
     Remove-Item -LiteralPath $PidFile -Force -ErrorAction SilentlyContinue
-    Write-Host "[OK]   已停止 $Name（PID $($proc.Id)）。"
+    Write-Host "[OK]   Stopped $Name (PID $($proc.Id))."
     return $true
 }
 
 if ($Action -eq "status") {
     $b = Get-VerifiedProcess $backendPidFile
     $w = Get-VerifiedProcess $webPidFile
-    Write-Host ("Go 后端  : " + $(if ($b) { "运行中 (PID $($b.Id), http://$addr)" } else { "已停止" }))
-    Write-Host ("Web 前端 : " + $(if ($w) { "运行中 (PID $($w.Id), http://127.0.0.1:$webPort/)" } else { "已停止" }))
+    Write-Host ("Backend : " + $(if ($b) { "RUNNING (PID $($b.Id), http://$addr)" } else { "STOPPED" }))
+    Write-Host ("Web UI  : " + $(if ($w) { "RUNNING (PID $($w.Id), http://127.0.0.1:$webPort/)" } else { "STOPPED" }))
     exit 0
 }
 
 if ($Action -eq "stop") {
-    $stoppedWeb = Stop-One "Web 前端" $webPidFile
-    $stoppedBackend = Stop-One "Go 后端" $backendPidFile
+    $stoppedWeb = Stop-One "Web UI" $webPidFile
+    $stoppedBackend = Stop-One "Backend" $backendPidFile
     if ($stoppedWeb -or $stoppedBackend) {
-        Write-Host "[OK]   星河服务已全部停止（运行期数据保留在 $dataDir）。"
+        Write-Host "[OK]   Xinghe stopped (runtime data preserved at $dataDir)."
     } else {
-        Write-Host "[INFO] 未发现运行中的星河服务。"
+        Write-Host "[INFO] No running Xinghe services found."
     }
     exit 0
 }
 
 # --- start ---
 New-Item -ItemType Directory -Path $binDir, $logDir, $pidDir -Force | Out-Null
-Write-Host "[Xinghe] 仓库目录: $root"
-Write-Host "[Xinghe] 数据目录: $dataDir"
+Write-Host "[Xinghe] Repo Dir : $root"
+Write-Host "[Xinghe] Data Dir : $dataDir"
 
 $idx = $addr.LastIndexOf(":")
-if ($idx -le 0) { throw "无效的 XINGHE_ADDR: $addr（示例：127.0.0.1:8787）" }
+if ($idx -le 0) { throw "Invalid XINGHE_ADDR: $addr (expected host:port, e.g. 127.0.0.1:8787)" }
 $apiHost = $addr.Substring(0, $idx)
 $apiPort = [int]$addr.Substring($idx + 1)
 
 # 1. Backend
 $existingBackend = Get-VerifiedProcess $backendPidFile
 if ($existingBackend) {
-    Write-Host "[INFO] Go 后端已在运行（PID $($existingBackend.Id), http://$addr）"
+    Write-Host "[INFO] Backend already running (PID $($existingBackend.Id), http://$addr)"
 } else {
     $goExe = Resolve-GoExe
     $env:GOTOOLCHAIN = "local"
     $env:CGO_ENABLED = "0"
-    Write-Host "[Xinghe] 正在编译后端二进制..."
+    Write-Host "[Xinghe] Building backend binary..."
     Push-Location $root
     try {
         & $goExe build -o $backendExe ./cmd/xinghe
-        if ($LASTEXITCODE -ne 0) { throw "Go 后端编译失败（退出码 $LASTEXITCODE）。" }
+        if ($LASTEXITCODE -ne 0) { throw "Go build failed (exit code $LASTEXITCODE)." }
     } finally {
         Pop-Location
     }
 
     $bOut = Join-Path $logDir "backend.stdout.log"
     $bErr = Join-Path $logDir "backend.stderr.log"
-    Write-Host "[Xinghe] 正在启动 Go 后端（http://$addr）..."
+    Write-Host "[Xinghe] Starting Backend (http://$addr)..."
     $bArgs = @("-addr", (Quote-Arg $addr), "-data", (Quote-Arg $dataDir))
     $bProc = Start-Process -FilePath $backendExe -ArgumentList $bArgs -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $bOut -RedirectStandardError $bErr -PassThru
     Start-Sleep -Milliseconds 200
     if (-not (Save-PidRecord $backendPidFile $bProc)) {
-        Write-Host "[ERROR] Go 后端启动后立即退出，最近错误日志："
+        Write-Host "[ERROR] Backend exited immediately. Recent stderr:"
         Show-LogTail $bErr
         exit 1
     }
     $state = Wait-TcpReady $apiHost $apiPort $bProc.Id 20
     if ($state -ne "ready") {
-        Write-Host "[ERROR] Go 后端未就绪（$state），最近错误日志："
+        Write-Host "[ERROR] Backend not ready ($state). Recent stderr:"
         Show-LogTail $bErr
-        $null = Stop-One "Go 后端" $backendPidFile
+        $null = Stop-One "Backend" $backendPidFile
         exit 1
     }
-    Write-Host "[OK]   Go 后端已就绪（PID $($bProc.Id), http://$addr）"
+    Write-Host "[OK]   Backend ready (PID $($bProc.Id), http://$addr)"
 }
 
 # 2. Web frontend
 $existingWeb = Get-VerifiedProcess $webPidFile
 if ($existingWeb) {
-    Write-Host "[INFO] Web 前端已在运行（PID $($existingWeb.Id), http://127.0.0.1:$webPort/）"
+    Write-Host "[INFO] Web UI already running (PID $($existingWeb.Id), http://127.0.0.1:$webPort/)"
 } else {
     $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
-    if (-not $nodeCmd) { throw "未找到 node.exe，请先安装 Node.js。" }
+    if (-not $nodeCmd) { throw "node.exe not found. Please install Node.js." }
     if (-not (Test-Path -LiteralPath $viteJs)) {
         $npmCmd = Get-Command npm -ErrorAction SilentlyContinue
-        if (-not $npmCmd) { throw "未找到 npm，请先安装 Node.js/npm。" }
-        Write-Host "[Xinghe] 首次启动，正在安装前端依赖..."
+        if (-not $npmCmd) { throw "npm not found. Please install Node.js/npm." }
+        Write-Host "[Xinghe] Installing web dependencies (web/node_modules)..."
         Push-Location (Join-Path $root "web")
         try {
             & $npmCmd.Source install
-            if ($LASTEXITCODE -ne 0) { throw "npm install 失败（退出码 $LASTEXITCODE）。" }
+            if ($LASTEXITCODE -ne 0) { throw "npm install failed (exit code $LASTEXITCODE)." }
         } finally {
             Pop-Location
         }
@@ -232,32 +231,32 @@ if ($existingWeb) {
 
     $wOut = Join-Path $logDir "web.stdout.log"
     $wErr = Join-Path $logDir "web.stderr.log"
-    Write-Host "[Xinghe] 正在启动 Web 前端（http://127.0.0.1:$webPort/）..."
+    Write-Host "[Xinghe] Starting Web UI (http://127.0.0.1:$webPort/)..."
     $wArgs = @((Quote-Arg $viteJs), "--host", "127.0.0.1", "--port", "$webPort", "--strictPort")
     $wProc = Start-Process -FilePath $nodeCmd.Source -ArgumentList $wArgs -WorkingDirectory (Join-Path $root "web") -WindowStyle Hidden -RedirectStandardOutput $wOut -RedirectStandardError $wErr -PassThru
     Start-Sleep -Milliseconds 200
     if (-not (Save-PidRecord $webPidFile $wProc)) {
-        Write-Host "[ERROR] Web 前端启动后立即退出，最近错误日志："
+        Write-Host "[ERROR] Web UI exited immediately. Recent stderr:"
         Show-LogTail $wErr
         exit 1
     }
     $state = Wait-TcpReady "127.0.0.1" $webPort $wProc.Id 20
     if ($state -ne "ready") {
-        Write-Host "[ERROR] Web 前端未就绪（$state），最近错误日志："
+        Write-Host "[ERROR] Web UI not ready ($state). Recent stderr:"
         Show-LogTail $wErr
-        $null = Stop-One "Web 前端" $webPidFile
+        $null = Stop-One "Web UI" $webPidFile
         exit 1
     }
-    Write-Host "[OK]   Web 前端已就绪（PID $($wProc.Id), http://127.0.0.1:$webPort/）"
+    Write-Host "[OK]   Web UI ready (PID $($wProc.Id), http://127.0.0.1:$webPort/)"
 }
 
 Write-Host ""
 Write-Host "============================================================"
-Write-Host "  星河（Xinghe）已启动"
-Write-Host "  工作台地址  : http://127.0.0.1:$webPort/"
-Write-Host "  后端 API    : http://$addr"
-Write-Host "  登录凭据文件: $(Join-Path $dataDir 'bootstrap.credential')"
-Write-Host "  运行日志目录: $logDir"
-Write-Host "  停止服务    : scripts\stop.bat"
+Write-Host "  Xinghe Started"
+Write-Host "  Web UI          : http://127.0.0.1:$webPort/"
+Write-Host "  Backend API     : http://$addr"
+Write-Host "  Credential File : $(Join-Path $dataDir 'bootstrap.credential')"
+Write-Host "  Logs Directory  : $logDir"
+Write-Host "  Stop Command    : scripts\stop.bat"
 Write-Host "============================================================"
 exit 0

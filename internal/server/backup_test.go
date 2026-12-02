@@ -55,7 +55,7 @@ func TestBackupEndpointsSecurity(t *testing.T) {
 		if method == "POST" {
 			expect(t, f.req(method, path, "{}", "", false, nil), 428, "precondition_required")
 			expect(t, f.req(method, path, "{}", "security", true, nil), 403, "forbidden_origin")
-			expect(t, f.req(method, path, "{}", "security", true, map[string]string{"Origin": "http://127.0.0.1:5173"}), 403, "forbidden")
+			expect(t, f.req(method, path, "{}", "security", true, map[string]string{"Origin": "http://127.0.0.1:8173"}), 403, "forbidden")
 		}
 	}
 	expect(t, f.req("POST", "/api/v1/backups", `{}`, "empty", false, nil), 400, "invalid_request")
@@ -65,7 +65,7 @@ func TestBackupEndpointsSecurity(t *testing.T) {
 func TestBackupEndpointsRoundTripReplay(t *testing.T) {
 	f := setupBackup(t)
 	f.login(t)
-	headers := map[string]string{"Origin": "http://127.0.0.1:5173", "X-CSRF-Token": f.csrf}
+	headers := map[string]string{"Origin": "http://127.0.0.1:8173", "X-CSRF-Token": f.csrf}
 	first := data(t, f.req("POST", "/api/v1/backups", `{"reason":"HTTP drill"}`, "backup", true, headers), 202)
 	if first["status"] != "queued" {
 		t.Fatal(first)

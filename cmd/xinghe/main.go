@@ -68,7 +68,7 @@ func run() error {
 	}
 	log.Printf("bootstrap credential file: %s", credentialPath)
 	components.executor.ContextForbiddenValues = []string{credential}
-	cfg := server.Config{Hosts: []string{*addr, "127.0.0.1:5173"}, Origins: []string{"http://" + *addr, "http://127.0.0.1:5173"}, Sessions: boot.DB, Backups: backups, Flow: components.flow, Processes: components.processes, Executor: components.executor, Transactions: boot.DB, Outbox: boot.DB, Objects: objects, Exports: components.exports, DataDir: *dataDir, Probe: boot.Probe, BootstrapCredential: credential}
+	cfg := server.Config{Hosts: []string{*addr, "127.0.0.1:8173"}, Origins: []string{"http://" + *addr, "http://127.0.0.1:8173"}, Sessions: boot.DB, Backups: backups, Flow: components.flow, Processes: components.processes, Executor: components.executor, Transactions: boot.DB, Outbox: boot.DB, Objects: objects, Exports: components.exports, DataDir: *dataDir, Probe: boot.Probe, BootstrapCredential: credential}
 	components.server = server.New(cfg)
 	srv := components.server
 	components.start(background)

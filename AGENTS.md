@@ -86,7 +86,7 @@ xinghe/
 
 ## 7. 启停脚本
 
-- **Windows 一键启动**：`scripts/start.bat`（调用同目录 `scripts/xinghe-ctl.ps1`；自动编译后端至 `.xinghe/bin/xinghe.exe` 并后台启动 Go 后端与 Vite 前端，默认监听 `http://127.0.0.1:8787` 与 `http://127.0.0.1:5173/`，记录进程身份与日志至 `.xinghe/pids/` 与 `.xinghe/logs/`，支持通过 `XINGHE_ADDR`、`XINGHE_DATA_DIR`、`XINGHE_WEB_PORT`、`XINGHE_GO_BIN` 覆盖默认值；重复执行幂等）。
+- **Windows 一键启动**：`scripts/start.bat`（调用同目录 `scripts/xinghe-ctl.ps1`；自动编译后端至 `.xinghe/bin/xinghe.exe` 并后台启动 Go 后端与 Vite 前端，默认监听 `http://127.0.0.1:8787` 与 `http://127.0.0.1:8173/`，记录进程身份与日志至 `.xinghe/pids/` 与 `.xinghe/logs/`，支持通过 `XINGHE_ADDR`、`XINGHE_DATA_DIR`、`XINGHE_WEB_PORT`、`XINGHE_GO_BIN` 覆盖默认值；重复执行幂等）。
 - **Windows 一键停止**：`scripts/stop.bat`（调用 `scripts/xinghe-ctl.ps1`；核验 `.xinghe/pids/*.pid` 中记录的 PID、启动时间与可执行路径后按进程树精准停止前端与后端，仅清理 `.pid` 文件，绝不删除 `.xinghe/` 内的数据库与运行期数据；重复执行幂等）。
 
 ---

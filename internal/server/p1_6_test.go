@@ -41,7 +41,7 @@ func TestP16ResourcesAndSnapshots(t *testing.T) {
 	f := setupP16(t)
 	expect(t, f.req("GET", "/api/v1/state", "", "", false, nil), 200, "")
 	expect(t, f.req("GET", "/api/v1/health", "", "", false, nil), 200, "")
-	headers := map[string]string{"Origin": "http://127.0.0.1:5173", "X-CSRF-Token": f.csrf}
+	headers := map[string]string{"Origin": "http://127.0.0.1:8173", "X-CSRF-Token": f.csrf}
 	p := data(t, f.req("POST", "/api/v1/projects", `{"name":"project","goal":"goal","binding":{"local_workdir":""}}`, "project", true, headers), 201)
 	pid := p["project_id"].(string)
 	expect(t, f.req("GET", "/api/v1/projects/"+pid, "", "", false, nil), 200, "")
