@@ -42,7 +42,7 @@ function SpecFields({ id = '', required }: { id?: string; required: boolean }) {
   return <>
     <div className="field-row">
       <Field name={id + 'title'} required={required}>标题</Field>
-      <Field name={id + 'lane'} placeholder="默认">泳道</Field>
+      <Field name={id + 'lane'}>泳道</Field>
     </div>
     <Field name={id + 'goal'} required={required} multi>目标</Field>
     <Field name={id + 'criteria'} required={required} multi>验收标准（每行一条）</Field>

@@ -13,9 +13,41 @@ import Workbench from './pages/Workbench'
 import './styles/theme.css'
 import './styles/workspace.css'
 
-function Login({ loadError, onLogin }: { loadError: string; onLogin: (session: Session) => void }) {
+const stars: [number, number, number, 'dim' | 'bright' | 'twinkle' | 'slow'][] = [
+  [96, 128, 1.2, 'dim'], [184, 72, 1.5, 'twinkle'], [260, 210, 1.1, 'dim'], [342, 118, 1.6, 'bright'],
+  [456, 86, 1.1, 'dim'], [524, 198, 1.3, 'slow'], [642, 108, 1.4, 'dim'], [784, 68, 1.6, 'twinkle'],
+  [918, 152, 1.2, 'dim'], [1048, 94, 1.7, 'bright'], [1174, 178, 1.2, 'slow'], [1316, 116, 1.5, 'dim'],
+  [124, 344, 1.4, 'slow'], [218, 438, 1.1, 'dim'], [310, 316, 1.5, 'bright'], [152, 578, 1.3, 'dim'],
+  [276, 684, 1.6, 'twinkle'], [412, 622, 1.1, 'dim'], [544, 738, 1.5, 'dim'], [696, 784, 1.2, 'slow'],
+  [842, 718, 1.6, 'bright'], [968, 664, 1.2, 'dim'], [1114, 742, 1.5, 'twinkle'], [1268, 646, 1.3, 'dim'],
+  [1352, 488, 1.5, 'bright'], [1238, 356, 1.1, 'dim'], [1142, 274, 1.4, 'slow'], [1368, 254, 1.2, 'dim'],
+  [82, 746, 1.5, 'dim'], [468, 286, 1.0, 'dim'], [996, 392, 1.1, 'dim'], [1292, 796, 1.4, 'slow'],
+]
+
+function GalaxyBackdrop() {
+  return <svg className="galaxy-svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <g transform="translate(720 450) rotate(-24)">
+      <ellipse className="galaxy-orbit" rx="680" ry="210" />
+      <ellipse className="galaxy-orbit" rx="480" ry="145" strokeDasharray="3 7" />
+      <ellipse className="galaxy-orbit" rx="880" ry="290" strokeOpacity="0.6" />
+      <circle className="galaxy-star-bright" cx="445" cy="-54" r="3" />
+      <circle className="galaxy-star-bright" cx="-495" cy="144" r="2.4" />
+      <circle className="galaxy-star" cx="655" cy="56" r="2" />
+    </g>
+    {stars.map(([cx, cy, r, kind], i) => <circle key={i} cx={cx} cy={cy} r={r}
+      className={kind === 'bright' ? 'galaxy-star-bright' : kind === 'twinkle' ? 'galaxy-star-bright galaxy-twinkle'
+        : kind === 'slow' ? 'galaxy-star galaxy-twinkle-slow' : 'galaxy-star'} />)}
+    <path className="galaxy-star-bright galaxy-twinkle" d="M248 164l2.2 6.8 6.8 2.2-6.8 2.2-2.2 6.8-2.2-6.8-6.8-2.2 6.8-2.2z" />
+    <path className="galaxy-star-bright galaxy-twinkle-slow" d="M1196 686l1.8 5.4 5.4 1.8-5.4 1.8-1.8 5.4-1.8-5.4-5.4-1.8 5.4-1.8z" />
+    <path className="galaxy-star" d="M1120 156l1.4 4.2 4.2 1.4-4.2 1.4-1.4 4.2-1.4-4.2-4.2-1.4 4.2-1.4z" />
+  </svg>
+}
+
+function Login({ loadError, themeButton, onLogin }: { loadError: string; themeButton: ReactNode; onLogin: (session: Session) => void }) {
   const action = useAction()
   return <div className="login-shell">
+    <GalaxyBackdrop />
+    <div className="login-theme">{themeButton}</div>
     <form className="login" onSubmit={event => {
       event.preventDefault()
       const fields = new FormData(event.currentTarget)
@@ -27,8 +59,8 @@ function Login({ loadError, onLogin }: { loadError: string; onLogin: (session: S
         <img src="./logo.svg" alt="星河" />
         <h1>星河</h1>
       </div>
-      <label>用户名<input name="username" defaultValue="admin" autoComplete="username" required /></label>
-      <label>密码<input name="password" type="password" autoComplete="current-password" placeholder="默认 admin" required autoFocus /></label>
+      <label>用户名<input name="username" autoComplete="username" required autoFocus /></label>
+      <label>密码<input name="password" type="password" autoComplete="current-password" required /></label>
       <ErrorBox error={action.error || loadError} />
       <button className="btn primary login-submit" disabled={action.busy}>{action.busy ? '登录中…' : '登录'}</button>
     </form>
@@ -194,15 +226,12 @@ export default function App() {
   </button>
 
   return <div className="shell">
-    {session ? <SignedIn session={session} themeButton={themeButton} onLogout={() => { setLoadError(''); setSession(null) }} /> : <>
-      <header className="topbar">
-        <a href="#/" className="logo"><img src="./logo.svg" alt="星河" />星河</a>
-        <div className="spacer" />
-        {themeButton}
-      </header>
-      {session === null
-        ? <Login loadError={loadError} onLogin={setSession} />
-        : <div className="login-shell"><p className="muted" role="status">正在检查会话…</p></div>}
-    </>}
+    {session ? <SignedIn session={session} themeButton={themeButton} onLogout={() => { setLoadError(''); setSession(null) }} />
+      : session === null ? <Login loadError={loadError} themeButton={themeButton} onLogin={setSession} />
+      : <div className="login-shell">
+        <GalaxyBackdrop />
+        <div className="login-theme">{themeButton}</div>
+        <p className="muted" style={{ position: 'relative', zIndex: 1 }} role="status">正在检查会话…</p>
+      </div>}
   </div>
 }

@@ -27,7 +27,7 @@ function MemberEditor({ member, roles, pools, done }: { member?: Member; roles: 
       <Field name="name" initial={member?.name} required>名称</Field>
       {member ? <dl className="facts"><dt>Harness</dt><dd className="mono">{member.harness}</dd><dt>固定模型</dt><dd className="mono">{member.model}</dd></dl> : <div className="field-row">
         <label>Harness<select name="harness"><option value="codex">Codex</option><option value="antigravity">Antigravity</option></select></label>
-        <Field name="model" required placeholder="例如：gpt-5.3-codex">固定模型</Field>
+        <Field name="model" required>固定模型</Field>
       </div>}
       <div className="field-row">
         <label>默认角色<select name="role" defaultValue={member?.default_role_id}>

@@ -8,20 +8,56 @@
   background: var(--bg-editor);
 }
 .login-shell {
+  position: relative;
   flex: 1;
   display: grid;
   place-items: center;
   padding: 24px;
-  background: var(--bg-editor);
+  overflow: hidden;
+  background-color: var(--galaxy-base);
+  background-image:
+    radial-gradient(ellipse 68% 48% at 18% 22%, var(--galaxy-nebula-1), transparent 70%),
+    radial-gradient(ellipse 56% 44% at 82% 76%, var(--galaxy-nebula-2), transparent 68%),
+    radial-gradient(ellipse 46% 36% at 62% 28%, var(--galaxy-nebula-3), transparent 72%);
+}
+.galaxy-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+}
+.galaxy-orbit { fill: none; stroke: var(--galaxy-orbit); stroke-width: 1; }
+.galaxy-star { fill: var(--galaxy-star); }
+.galaxy-star-bright { fill: var(--galaxy-star-bright); }
+.galaxy-twinkle { animation: xh-twinkle 5.5s ease-in-out infinite; }
+.galaxy-twinkle-slow { animation: xh-twinkle 8s ease-in-out 2s infinite; }
+@keyframes xh-twinkle {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .galaxy-twinkle, .galaxy-twinkle-slow { animation: none; }
+}
+.login-theme {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 2;
 }
 .login {
-  width: 360px;
+  position: relative;
+  z-index: 1;
+  width: 356px;
   max-width: 100%;
-  background: var(--bg-sidebar);
+  background: var(--login-card-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--hairline-strong);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-pop);
-  padding: 20px 22px;
+  padding: 24px 24px 22px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -29,11 +65,13 @@
 .login-brand {
   display: flex;
   align-items: center;
-  gap: 9px;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 4px;
 }
-.login-brand img { width: 24px; height: 24px; border-radius: var(--r-sm); }
-.login-brand h1 { font-size: 15px; font-weight: 600; color: var(--text-bright); }
-.login-submit { width: 100%; height: 30px; }
+.login-brand img { width: 30px; height: 30px; border-radius: var(--r-md); }
+.login-brand h1 { font-size: 17px; font-weight: 600; letter-spacing: 0.04em; color: var(--text-bright); }
+.login-submit { width: 100%; height: 32px; margin-top: 2px; }
 
 /* ================= Topbar (42px, prototype exact) ================= */
 .topbar {

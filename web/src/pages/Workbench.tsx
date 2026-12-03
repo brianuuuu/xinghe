@@ -541,7 +541,7 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
             {mismatch && <ErrorBox error="任务或草稿不属于当前项目（invalid_request）" />}
             {draft.data && !editDraft && <ErrorBox error="草稿已发布或丢弃（invalid_transition）" />}
             {!taskId && !route.draft && <div className="empty-card">
-              <span>{formal.length > 0 ? '从顶栏切换任务开始协作' : '当前项目暂无任务'}</span>
+              <span>{formal.length > 0 ? '未选择任务' : '暂无任务'}</span>
               <div className="actions">
                 {formal[0] && <a className="btn sm" href={workbench(projectId, formal[0].task_id)}>打开最近任务</a>}
                 {!archived && <button type="button" className="btn sm primary" onClick={() => setNewTask(true)}>＋ 新建任务</button>}
@@ -557,7 +557,7 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
         onGotoBoard={() => setCenterTab('board')} />
         : <aside className="col right" aria-label="产物与子任务">
           <div className="r-head"><div className="row"><b>产物</b><small>0</small></div></div>
-          <p className="muted" style={{ padding: '12px 12px', fontSize: 12 }}>选择任务后查看产物与子任务</p>
+          <p className="muted" style={{ padding: '12px 12px', fontSize: 12 }}>暂无产物</p>
         </aside>}
     </div>
 

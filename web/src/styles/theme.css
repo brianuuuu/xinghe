@@ -81,6 +81,15 @@
   --backdrop: rgba(10, 12, 16, 0.58);
   --toast-bg: #323842;
   --toast-fg: #f0f0f0;
+
+  --galaxy-base: #191d24;
+  --galaxy-nebula-1: rgba(66, 109, 194, 0.22);
+  --galaxy-nebula-2: rgba(97, 175, 239, 0.12);
+  --galaxy-nebula-3: rgba(138, 114, 214, 0.10);
+  --galaxy-star: rgba(236, 239, 244, 0.55);
+  --galaxy-star-bright: rgba(186, 220, 255, 0.92);
+  --galaxy-orbit: rgba(160, 185, 224, 0.12);
+  --login-card-bg: rgba(30, 34, 39, 0.84);
 }
 
 /* Light Mode — refined VS Code Light Modern (AA contrast verified) */
@@ -155,6 +164,15 @@
   --backdrop: rgba(15, 23, 42, 0.32);
   --toast-bg: #1e293b;
   --toast-fg: #f8fafc;
+
+  --galaxy-base: #f4f7fc;
+  --galaxy-nebula-1: rgba(43, 99, 217, 0.10);
+  --galaxy-nebula-2: rgba(99, 154, 245, 0.11);
+  --galaxy-nebula-3: rgba(124, 108, 224, 0.07);
+  --galaxy-star: rgba(37, 99, 235, 0.28);
+  --galaxy-star-bright: rgba(37, 99, 235, 0.62);
+  --galaxy-orbit: rgba(43, 99, 217, 0.11);
+  --login-card-bg: rgba(255, 255, 255, 0.86);
 }
 
 @media (prefers-color-scheme: light) {
@@ -221,6 +239,14 @@
     --backdrop: rgba(15, 23, 42, 0.32);
     --toast-bg: #1e293b;
     --toast-fg: #f8fafc;
+    --galaxy-base: #f4f7fc;
+    --galaxy-nebula-1: rgba(43, 99, 217, 0.10);
+    --galaxy-nebula-2: rgba(99, 154, 245, 0.11);
+    --galaxy-nebula-3: rgba(124, 108, 224, 0.07);
+    --galaxy-star: rgba(37, 99, 235, 0.28);
+    --galaxy-star-bright: rgba(37, 99, 235, 0.62);
+    --galaxy-orbit: rgba(43, 99, 217, 0.11);
+    --login-card-bg: rgba(255, 255, 255, 0.86);
   }
 }
 

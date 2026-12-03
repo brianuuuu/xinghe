@@ -17,9 +17,9 @@ export function NewProject({ refresh, onClose, onCreated }: {
       refresh()
       onCreated(result.entity_id)
     }}>
-      <Field name="name" required placeholder="例如：xinghe">名称</Field>
-      <Field name="goal" multi placeholder="持续目标与边界">目标</Field>
-      <Field name="workdir" placeholder="例如：D:\code\project">工作目录（可选）</Field>
+      <Field name="name" required>名称</Field>
+      <Field name="goal" multi>目标</Field>
+      <Field name="workdir">工作目录（可选）</Field>
     </Form>
   </Dialog>
 }

@@ -86,11 +86,11 @@ export function TaskEditor({ project, draft, task, epoch, refresh, onPublish, on
   }}>
     <fieldset disabled={busy}>
       <div className="field-row">
-        <Field name="title" initial={savedSpec?.title ?? initial?.task.title} placeholder="任务标题">标题</Field>
-        <Field name="why" initial={savedSpec?.assignment_reason ?? initial?.assignment_reason} placeholder="分派理由（可选）">分配理由</Field>
+        <Field name="title" initial={savedSpec?.title ?? initial?.task.title}>标题</Field>
+        <Field name="why" initial={savedSpec?.assignment_reason ?? initial?.assignment_reason}>分配理由</Field>
       </div>
-      <Field name="goal" initial={savedSpec?.goal ?? initial?.goal} multi placeholder="交付目标与边界">目标</Field>
-      <Field name="criteria" initial={(savedSpec ? savedSpec.acceptance_criteria : initial?.acceptance_criteria)?.join('\n')} multi placeholder="每行一条验收标准">验收标准（每行一条）</Field>
+      <Field name="goal" initial={savedSpec?.goal ?? initial?.goal} multi>目标</Field>
+      <Field name="criteria" initial={(savedSpec ? savedSpec.acceptance_criteria : initial?.acceptance_criteria)?.join('\n')} multi>验收标准（每行一条）</Field>
       {sources.length > 0 && <label>固定前置交付<select name="source" multiple>
         {sources.map(source => <option key={source.task_id} value={source.active_submission_id}>{source.title} · {source.active_submission_id}</option>)}
       </select></label>}
