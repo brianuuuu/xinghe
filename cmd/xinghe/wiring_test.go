@@ -384,7 +384,7 @@ func TestP16CompositionRoot(t *testing.T) {
 			app, e := assemble(boot, objects, dir)
 			wiringMust(t, e)
 			defer func() { cancel(); app.close() }()
-			app.server = server.New(server.Config{Hosts: []string{"127.0.0.1:8787"}, Sessions: boot.DB, Transactions: boot.DB, Outbox: boot.DB, Objects: objects, Flow: app.flow, Executor: app.executor, Exports: app.exports, DataDir: dir, BootstrapCredential: "test-bootstrap"})
+			app.server = server.New(server.Config{Hosts: []string{"127.0.0.1:8787"}, Sessions: boot.DB, Transactions: boot.DB, Outbox: boot.DB, Objects: objects, Flow: app.flow, Executor: app.executor, Exports: app.exports, DataDir: dir, AdminUsername: "admin", AdminPassword: "test-password"})
 			if workdir {
 				root := t.TempDir()
 				wiringMust(t, os.WriteFile(filepath.Join(root, "code.txt"), []byte("before\n"), 0600))
@@ -430,7 +430,7 @@ func TestP16CompositionRoot(t *testing.T) {
 			if strings.Contains(string(raw), "must-be-redacted") {
 				t.Fatal("raw secret on disk")
 			}
-			req := httptest.NewRequest("POST", "http://127.0.0.1:8787/api/v1/auth/session", strings.NewReader(`{"bootstrap_credential":"test-bootstrap"}`))
+			req := httptest.NewRequest("POST", "http://127.0.0.1:8787/api/v1/auth/session", strings.NewReader(`{"username":"admin","password":"test-password"}`))
 			w := httptest.NewRecorder()
 			app.server.Handler().ServeHTTP(w, req)
 			if w.Code != 201 {

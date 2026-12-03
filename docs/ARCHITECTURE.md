@@ -413,7 +413,7 @@ Launcher / Workbench ──(HTTP JSON + 幂等键)──▶ server ──▶ doc
 | 约束 | 契约 |
 |---|---|
 | 1 | 首版仅监听配置的 loopback 地址，仍强制管理员独立高熵随机会话；Cookie 或 `Authorization: Bearer` 均映射 admin_sessions 的 token_hash。 |
-| 2 | 首次管理员凭据通过受保护的本机启动通道交给人，短时、一次性换取会话；不放 URL、仓库、日志、Context Pack、CLI 环境或成员可读配置。 |
+| 2 | 本机回环默认内置管理员账号密码登录（默认 `admin` / `admin`，可通过环境变量 `XINGHE_ADMIN_USER` / `XINGHE_ADMIN_PASSWORD` 覆盖），通过 `POST /api/v1/auth/session` 换取高熵随机会话；密码与会话令牌均不放 URL、仓库、日志、Context Pack、CLI 环境或成员可读配置。 |
 | 3 | Cookie 使用 HttpOnly、SameSite=Strict、Path=/；TLS 时 Secure；loopback HTTP 例外需明确限制本机。写请求同时校验 CSRF token。 |
 | 4 | 所有请求先校验 Host 的精确地址/端口白名单；浏览器请求校验 Origin 精确匹配，不允许 `*`、null Origin 或反射来源，防跨站与 DNS rebinding。 |
 | 5 | Bearer 非浏览器请求可无 Origin，但仍校验 Host 与会话；Cookie 写请求没有合法 Origin 即拒绝；静态导航/无 Origin 只读也不得绕过认证读取业务数据。 |
@@ -437,7 +437,7 @@ Launcher / Workbench ──(HTTP JSON + 幂等键)──▶ server ──▶ doc
 
 | 方法 | 路径（前缀 /api/v1） | 摘要 | K | 关键请求 → 响应字段 |
 |---|---|---|---|---|
-| POST | /auth/session | 一次性本机凭据换会话 | 否 | bootstrap_credential → Cookie/token、csrf_token、expires_at；限速且不可重放 |
+| POST | /auth/session | 用户名密码登录换会话 | 否 | username、password（默认内置 admin / admin）→ principal_id、Cookie/token、csrf_token、expires_at；常量时间校验并限速 |
 | GET | /auth/session | 当前身份 | 否 | → principal_id、expires_at、service_generation |
 | DELETE | /auth/session | 撤销本会话 | 是 | → revoked_at；无数据库行删除 |
 | GET | /health | 健康/冷启动/能力 | 否 | → readiness、init_completed_at、data_format_version、SQLite/CLI Probe、degraded_reasons |

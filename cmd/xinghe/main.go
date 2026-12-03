@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -61,19 +61,45 @@ func run() error {
 	}
 	background, cancelBackground := context.WithCancel(context.Background())
 	defer func() { cancelBackground(); components.close() }()
-	credential := server.RandomCredential()
-	credentialPath := filepath.Join(*dataDir, "bootstrap.credential")
-	if err = writeCredential(credentialPath, credential); err != nil {
-		return err
+
+	adminUser := strings.TrimSpace(os.Getenv("XINGHE_ADMIN_USER"))
+	if adminUser == "" {
+		adminUser = "admin"
 	}
-	log.Printf("bootstrap credential file: %s", credentialPath)
-	components.executor.ContextForbiddenValues = []string{credential}
-	cfg := server.Config{Hosts: []string{*addr, "127.0.0.1:8173"}, Origins: []string{"http://" + *addr, "http://127.0.0.1:8173"}, Sessions: boot.DB, Backups: backups, Flow: components.flow, Processes: components.processes, Executor: components.executor, Transactions: boot.DB, Outbox: boot.DB, Objects: objects, Exports: components.exports, DataDir: *dataDir, Probe: boot.Probe, BootstrapCredential: credential}
+	adminPassword := os.Getenv("XINGHE_ADMIN_PASSWORD")
+	if adminPassword == "" {
+		adminPassword = "admin"
+	}
+	if len(adminPassword) >= 8 && adminPassword != adminUser {
+		components.executor.ContextForbiddenValues = []string{adminPassword}
+	}
+	webPort := strings.TrimSpace(os.Getenv("XINGHE_WEB_PORT"))
+	if webPort == "" {
+		webPort = "8173"
+	}
+	webHost := "127.0.0.1:" + webPort
+	cfg := server.Config{
+		Hosts:         []string{*addr, webHost},
+		Origins:       []string{"http://" + *addr, "http://" + webHost},
+		Sessions:      boot.DB,
+		Backups:       backups,
+		Flow:          components.flow,
+		Processes:     components.processes,
+		Executor:      components.executor,
+		Transactions:  boot.DB,
+		Outbox:        boot.DB,
+		Objects:       objects,
+		Exports:       components.exports,
+		DataDir:       *dataDir,
+		Probe:         boot.Probe,
+		AdminUsername: adminUser,
+		AdminPassword: adminPassword,
+	}
 	components.server = server.New(cfg)
 	srv := components.server
 	components.start(background)
 	components.startSSE(background)
-	credential = ""
+	adminPassword = ""
 
 	httpServer := &http.Server{Addr: *addr, Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	stopped := make(chan struct{})
@@ -92,32 +118,11 @@ func run() error {
 			_ = httpServer.Close()
 		}
 	}()
-	log.Printf("xinghe server listening on http://%s (data=%s)", *addr, *dataDir)
+	log.Printf("xinghe server listening on http://%s (data=%s, user=%s)", *addr, *dataDir, adminUser)
 	err = httpServer.ListenAndServe()
 	if errors.Is(err, http.ErrServerClosed) {
 		<-stopped
 		return nil
 	}
 	return err
-}
-
-// Only the dedicated credential file is replaced, never runtime storage.
-func writeCredential(path, credential string) error {
-	if info, e := os.Lstat(path); e == nil {
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("credential destination is not a regular file")
-		}
-		if e = os.Remove(path); e != nil {
-			return e
-		}
-	} else if !os.IsNotExist(e) {
-		return e
-	}
-	f, e := createCredentialFile(path)
-	if e != nil {
-		return e
-	}
-	_, e = f.WriteString(credential)
-	e = errors.Join(e, f.Sync(), f.Close())
-	return e
 }

@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/subtle"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/brianuuuu/xinghe/internal/domain"
@@ -24,13 +25,16 @@ func (s *Server) exchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Credential string `json:"bootstrap_credential"`
+		Username string `json:"username"`
+		Password string `json:"password"`
 	}
 	if err := decode(w, r, &body); err != nil {
 		s.respond(w, r, 0, nil, err)
 		return
 	}
-	if s.bootstrapHash == "" || !now.Before(s.bootstrapUntil) || subtle.ConstantTimeCompare([]byte(digest(body.Credential)), []byte(s.bootstrapHash)) != 1 {
+	userOK := subtle.ConstantTimeCompare([]byte(strings.TrimSpace(body.Username)), []byte(s.adminUsername)) == 1
+	passOK := subtle.ConstantTimeCompare([]byte(digest(body.Password)), []byte(s.adminPassHash)) == 1
+	if !userOK || !passOK {
 		s.respond(w, r, 0, nil, failure(domain.ErrUnauthorized))
 		return
 	}
@@ -40,13 +44,11 @@ func (s *Server) exchange(w http.ResponseWriter, r *http.Request) {
 		s.respond(w, r, 0, nil, e)
 		return
 	}
-	a := store.AdminSession{ID: domain.SessionID("S-" + RandomCredential()), PrincipalID: "admin", TokenHash: digest(token), CSRFHash: digest(csrf), CreatedAt: now, ExpiresAt: now.Add(12 * time.Hour), ServiceGeneration: g}
+	a := store.AdminSession{ID: domain.SessionID("S-" + RandomCredential()), PrincipalID: domain.PrincipalID(s.adminUsername), TokenHash: digest(token), CSRFHash: digest(csrf), CreatedAt: now, ExpiresAt: now.Add(12 * time.Hour), ServiceGeneration: g}
 	if e = s.cfg.Sessions.CreateAdminSession(r.Context(), a); e != nil {
 		s.respond(w, r, 0, nil, e)
 		return
 	}
-	s.bootstrapHash = ""
-	s.cfg.BootstrapCredential = ""
 	http.SetCookie(w, &http.Cookie{Name: "xinghe_session", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil, Expires: a.ExpiresAt})
 	s.respond(w, r, 201, map[string]any{"principal_id": a.PrincipalID, "csrf_token": csrf, "token": token, "expires_at": a.ExpiresAt, "service_generation": g}, nil)
 }

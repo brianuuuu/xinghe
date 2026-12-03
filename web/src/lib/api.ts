@@ -119,10 +119,10 @@ export async function all<T>(path: string, signal?: AbortSignal): Promise<T[]> {
   return items
 }
 
-export async function login(credential: string): Promise<Session> {
+export async function login(username: string, password: string): Promise<Session> {
   const { csrf_token, principal_id, expires_at, service_generation } = await json<SessionExchange>('/auth/session', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ bootstrap_credential: credential }),
+    body: JSON.stringify({ username, password }),
   }, true)
   globalThis.sessionStorage?.setItem(csrfKey, csrf_token)
   return { principal_id, expires_at, service_generation }

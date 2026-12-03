@@ -41,7 +41,7 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(e)
 	}
 	credential := RandomCredential()
-	s := New(Config{Hosts: []string{"127.0.0.1:8787"}, Origins: []string{"http://127.0.0.1:8173"}, Sessions: b.DB, Flow: docflow.NewService(b.DB, o), Probe: b.Probe, BootstrapCredential: credential})
+	s := New(Config{Hosts: []string{"127.0.0.1:8787"}, Origins: []string{"http://127.0.0.1:8173"}, Sessions: b.DB, Flow: docflow.NewService(b.DB, o), Probe: b.Probe, AdminUsername: "admin", AdminPassword: credential})
 	return &fixture{s: s, b: b, dir: dir, credential: credential}
 }
 func (f *fixture) req(method, path, body, key string, cookie bool, headers map[string]string) *httptest.ResponseRecorder {
@@ -92,7 +92,7 @@ func data(t *testing.T, w *httptest.ResponseRecorder, status int) map[string]any
 }
 func (f *fixture) login(t *testing.T) {
 	t.Helper()
-	w := f.req("POST", "/api/v1/auth/session", `{"bootstrap_credential":"`+f.credential+`"}`, "", false, nil)
+	w := f.req("POST", "/api/v1/auth/session", `{"username":"admin","password":"`+f.credential+`"}`, "", false, nil)
 	v := data(t, w, 201)
 	f.token = v["token"].(string)
 	f.csrf = v["csrf_token"].(string)
@@ -108,7 +108,7 @@ func TestAllEndpointsRequireSession(t *testing.T) {
 		expect(t, f.req(method, path, "{}", "", false, nil), 401, "unauthorized")
 	}
 }
-func TestBootstrapReplayRateAndAtomicity(t *testing.T) {
+func TestLoginRateLimitAndDefaultCredentials(t *testing.T) {
 	f := setup(t)
 	var wg sync.WaitGroup
 	statuses := make(chan int, 2)
@@ -116,25 +116,31 @@ func TestBootstrapReplayRateAndAtomicity(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			statuses <- f.req("POST", "/api/v1/auth/session", `{"bootstrap_credential":"`+f.credential+`"}`, "", false, nil).Code
+			statuses <- f.req("POST", "/api/v1/auth/session", `{"username":"admin","password":"`+f.credential+`"}`, "", false, nil).Code
 		}()
 	}
 	wg.Wait()
 	close(statuses)
-	counts := map[int]int{}
 	for status := range statuses {
-		counts[status]++
-	}
-	if counts[201] != 1 || counts[401] != 1 {
-		t.Fatal(counts)
+		if status != 201 {
+			t.Fatalf("want 201 got %d", status)
+		}
 	}
 	for i := 0; i < 8; i++ {
-		expect(t, f.req("POST", "/api/v1/auth/session", `{"bootstrap_credential":"bad"}`, "", false, nil), 401, "unauthorized")
+		expect(t, f.req("POST", "/api/v1/auth/session", `{"username":"admin","password":"bad"}`, "", false, nil), 401, "unauthorized")
 	}
-	w := f.req("POST", "/api/v1/auth/session", `{"bootstrap_credential":"bad"}`, "", false, nil)
+	w := f.req("POST", "/api/v1/auth/session", `{"username":"admin","password":"bad"}`, "", false, nil)
 	expect(t, w, 429, "rate_limited")
 	if w.Header().Get("Retry-After") == "" {
 		t.Fatal("missing retry-after")
+	}
+	defaultSrv := New(Config{Hosts: []string{"127.0.0.1:8787"}, Sessions: f.b.DB, Probe: f.b.Probe})
+	req := httptest.NewRequest("POST", "http://127.0.0.1:8787/api/v1/auth/session", strings.NewReader(`{"username":"admin","password":"admin"}`))
+	rec := httptest.NewRecorder()
+	defaultSrv.Handler().ServeHTTP(rec, req)
+	v := data(t, rec, 201)
+	if v["principal_id"] != "admin" {
+		t.Fatal(v)
 	}
 }
 func TestSecurityBoundary(t *testing.T) {
@@ -228,10 +234,10 @@ func TestNoMembersEndToEnd(t *testing.T) {
 		t.Fatal("duplicate publication")
 	}
 }
-func TestExpiredSessionAndBootstrap(t *testing.T) {
+func TestExpiredSessionAndInvalidLogin(t *testing.T) {
 	f := setup(t)
-	f.s.bootstrapUntil = time.Now().Add(-time.Second)
-	expect(t, f.req("POST", "/api/v1/auth/session", `{"bootstrap_credential":"`+f.credential+`"}`, "", false, nil), 401, "unauthorized")
+	expect(t, f.req("POST", "/api/v1/auth/session", `{"username":"wrong","password":"`+f.credential+`"}`, "", false, nil), 401, "unauthorized")
+	expect(t, f.req("POST", "/api/v1/auth/session", `{"username":"admin","password":""}`, "", false, nil), 401, "unauthorized")
 	e := f.b.DB.CreateAdminSession(context.Background(), store.AdminSession{ID: "S-expired", PrincipalID: "admin", TokenHash: digest("expired"), CSRFHash: digest("csrf"), CreatedAt: time.Now().Add(-2 * time.Hour), ExpiresAt: time.Now().Add(-time.Hour), ServiceGeneration: f.b.ServiceGeneration})
 	if e != nil {
 		t.Fatal(e)

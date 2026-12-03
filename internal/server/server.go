@@ -3,6 +3,7 @@ package server
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,17 +29,18 @@ type Config struct {
 	Flow                 *docflow.Service
 	Processes            *runtime.ProcessManager
 	Probe                store.SQLiteProbeReport
-	BootstrapCredential  string
+	AdminUsername        string
+	AdminPassword        string
 }
 type Server struct {
-	sseMu          sync.Mutex
-	subscribers    map[*subscription]struct{}
-	cfg            Config
-	mu             sync.Mutex
-	bootstrapHash  string
-	bootstrapUntil time.Time
-	attempts       int
-	window         time.Time
+	sseMu         sync.Mutex
+	subscribers   map[*subscription]struct{}
+	cfg           Config
+	mu            sync.Mutex
+	adminUsername string
+	adminPassHash string
+	attempts      int
+	window        time.Time
 }
 
 func New(cfg Config) *Server {
@@ -48,17 +50,27 @@ func New(cfg Config) *Server {
 	if cfg.Outbox == nil {
 		cfg.Outbox, _ = cfg.Sessions.(store.OutboxStore)
 	}
-	h := digest(cfg.BootstrapCredential)
-	if cfg.BootstrapCredential == "" {
-		h = ""
+	username := strings.TrimSpace(cfg.AdminUsername)
+	if username == "" {
+		username = "admin"
 	}
-	cfg.BootstrapCredential = ""
+	password := cfg.AdminPassword
+	if password == "" {
+		password = "admin"
+	}
+	cfg.AdminUsername = username
+	cfg.AdminPassword = ""
 	if cfg.SSEBufferSize <= 0 {
 		cfg.SSEBufferSize = 64
 	}
 	if cfg.SSEHeartbeatInterval <= 0 {
 		cfg.SSEHeartbeatInterval = 15 * time.Second
 	}
-	return &Server{cfg: cfg, subscribers: make(map[*subscription]struct{}), bootstrapHash: h, bootstrapUntil: time.Now().Add(10 * time.Minute)}
+	return &Server{
+		cfg:           cfg,
+		subscribers:   make(map[*subscription]struct{}),
+		adminUsername: username,
+		adminPassHash: digest(password),
+	}
 }
 func (s *Server) Handler() http.Handler { return http.HandlerFunc(s.serve) }
