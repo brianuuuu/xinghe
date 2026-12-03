@@ -7,8 +7,14 @@ import { Check, Dialog, Field, Form, label, lines, parseRefs, Refs, value } from
 import { Assignment, assignmentFields } from './Assignment'
 
 export type TaskAction = 'assign' | 'supplement' | 'return' | 'accept' | 'cancel' | 'review'
-const titles: Record<TaskAction, string> = { assign: '分配任务', supplement: '补充任务', return: '退回交付', accept: '验收任务', cancel: '取消任务', review: '发起评审' }
+const titles: Record<TaskAction, string> = {
+  assign: '分配', supplement: '补充', return: '退回', accept: '验收', cancel: '取消', review: '发起评审',
+}
+const dialogTitles: Record<TaskAction, string> = {
+  assign: '分配任务', supplement: '补充任务', return: '退回交付', accept: '验收任务', cancel: '取消任务', review: '发起评审',
+}
 const terminal = (task: TaskRow) => task.business_state === 'accepted' || task.business_state === 'cancelled'
+
 export function descendants(tasks: TaskRow[], id: string) {
   const parents = new Set([id])
   const result: TaskRow[] = []
@@ -61,9 +67,10 @@ function ActionDialog({ action, task, epoch, allTasks, onClose, onComplete }: {
     && review.outcome === 'completed' && review.review_submission_id)
   const requiresOverride = !aggregate && (task.business_state === 'reviewing' || reviews.length === 0)
   const [assignReview, setAssignReview] = useState(false)
-  return <Dialog title={titles[action]} onClose={onClose} drawer>
-    <p className="muted">{task.title} · 修订 v{task.current_revision} · 规格 v{task.spec_revision}</p>
-    <Form submit={titles[action]} danger={action === 'cancel' || action === 'return'} action={async fields => {
+
+  return <Dialog title={dialogTitles[action]} onClose={onClose} drawer>
+    <p className="muted mono">{task.title} · 修订 v{task.current_revision} · 规格 v{task.spec_revision}</p>
+    <Form submit={dialogTitles[action]} danger={action === 'cancel' || action === 'return'} action={async fields => {
       const body = value(fields, 'body').trim()
       const reason = value(fields, 'reason').trim()
       const evidence = parseRefs(value(fields, 'evidence'))
@@ -72,17 +79,29 @@ function ActionDialog({ action, task, epoch, allTasks, onClose, onComplete }: {
       }
       const payloads = {
         assign: assignmentFields(fields),
-        supplement: { body, resolve_block: fields.has('resolve'), evidence_refs: evidence,
-          ...(fields.has('title') ? { spec_patch: { title: value(fields, 'title'), goal: value(fields, 'goal'),
-            acceptance_criteria: lines(value(fields, 'criteria')), file_scope: lines(value(fields, 'scope')) } } : {}) },
+        supplement: {
+          body, resolve_block: fields.has('resolve'), evidence_refs: evidence,
+          ...(fields.has('title') ? {
+            spec_patch: {
+              title: value(fields, 'title'), goal: value(fields, 'goal'),
+              acceptance_criteria: lines(value(fields, 'criteria')), file_scope: lines(value(fields, 'scope')),
+            },
+          } : {}),
+        },
         return: { submission_id: value(fields, 'submission'), reason, required_changes: value(fields, 'changes') },
-        accept: { submission_id: value(fields, 'submission'), review_submission_id: value(fields, 'review'), reason, override: fields.has('override'),
-          ...(aggregate ? { aggregate_refs: task.task.inputs ?? [] } : {}) },
-        cancel: { reason, cancel_children: children.filter(child => fields.getAll('child').includes(child.task_id)).map(child => ({
-          task_id: child.task_id, ...baseline(child),
-        })) },
-        review: { submission_id: submission?.id, reviewer_id: value(fields, 'member'), appointment_revision_id: value(fields, 'appointment'),
-          assign_review: assignReview, unknown_quota_ack: fields.has('quota') },
+        accept: {
+          submission_id: value(fields, 'submission'), review_submission_id: value(fields, 'review'), reason, override: fields.has('override'),
+          ...(aggregate ? { aggregate_refs: task.task.inputs ?? [] } : {}),
+        },
+        cancel: {
+          reason, cancel_children: children.filter(child => fields.getAll('child').includes(child.task_id)).map(child => ({
+            task_id: child.task_id, ...baseline(child),
+          })),
+        },
+        review: {
+          submission_id: submission?.id, reviewer_id: value(fields, 'member'), appointment_revision_id: value(fields, 'appointment'),
+          assign_review: assignReview, unknown_quota_ack: fields.has('quota'),
+        },
       }
       const result = await api<Commit>(`/tasks/${segment(task.task_id)}/${action}`, 'POST', {
         ...baseline(task), ...payloads[action],
@@ -97,8 +116,8 @@ function ActionDialog({ action, task, epoch, allTasks, onClose, onComplete }: {
       </>}
       {action === 'supplement' && <Supplement task={task} />}
       {(action === 'return' || action === 'accept') && submission && <label>当前交付
-        <select name="submission" required defaultValue="">
-          <option value="">选择当前交付</option><option value={submission.id}>{submission.id} · {label(submission.outcome)}</option>
+        <select name="submission" required defaultValue={submission.id}>
+          <option value={submission.id}>{submission.id} · {label(submission.outcome)}</option>
         </select>
       </label>}
       {action === 'accept' && aggregate && <Refs list={task.task.inputs} />}
@@ -112,7 +131,7 @@ function ActionDialog({ action, task, epoch, allTasks, onClose, onComplete }: {
         {action === 'accept' && requiresOverride ? '直接验收理由' : '理由'}
       </Field>}
       {action === 'return' && <Field name="changes" multi required>修改要求</Field>}
-      {action === 'cancel' && children.length > 0 && <fieldset className="child-checks"><legend>同时取消所选子任务</legend>
+      {action === 'cancel' && children.length > 0 && <fieldset className="drawer-sec"><legend className="muted">同时取消所选子任务</legend>
         {children.map(child => <label className="check" key={child.task_id}>
           <input type="checkbox" name="child" value={child.task_id} />{child.title} · v{child.spec_revision}
         </label>)}
@@ -142,16 +161,14 @@ export function TaskActions({ task, epoch, tasks, refresh, dialog, select }: {
   const [notice, setNotice] = useState('')
   const actions = taskActions(task)
   return <>
-    {actions.length > 0 && <div className="actions task-actions" aria-label="任务动作">
-      {actions.map(([action, available]) => <button key={action} disabled={!available}
-        className={action === 'assign' && available ? 'primary' : action === 'cancel' ? 'danger' : ''}
-        onClick={() => { setNotice(''); select({ action, task }) }}>{titles[action]}</button>)}
-    </div>}
-    {notice && <p className="muted" role="status">{notice}</p>}
+    {actions.map(([action, available]) => <button type="button" key={action} disabled={!available}
+      className={action === 'assign' && available ? 'btn sm primary' : action === 'cancel' ? 'btn sm danger' : 'btn sm'}
+      onClick={() => { setNotice(''); select({ action, task }) }}>{titles[action]}</button>)}
+    {notice && <span className="pill warn" role="status">{notice}</span>}
     {dialog && <ActionDialog action={dialog.action} task={dialog.task} allTasks={tasks} epoch={epoch} onClose={() => select()}
       onComplete={result => {
         select()
-        if (result.run_stop_status && result.run_stop_status !== 'none') setNotice(`运行停机状态 · ${label(result.run_stop_status)}`)
+        if (result.run_stop_status && result.run_stop_status !== 'none') setNotice(`运行停机 · ${label(result.run_stop_status)}`)
         refresh()
       }} />}
   </>

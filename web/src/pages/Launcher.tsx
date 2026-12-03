@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { Fragment, useMemo, useState, type ReactNode } from 'react'
 import { query, segment } from '../lib/api'
 import { useGet, useList, type Refresh } from '../lib/hooks'
 import { openTask, workbench } from '../lib/router'
-import type { Draft, ProjectSummary, TaskRow, TaskView } from '../lib/types'
+import type { Draft, ProjectSummary, State, TaskRow, TaskView } from '../lib/types'
 import { Badge, Dialog, ReadStatus } from '../components/common'
 import { Management } from '../components/Management'
 import { MoveProject } from '../components/MoveProject'
@@ -10,92 +10,196 @@ import { NewProject, ProjectSettings } from '../components/ProjectSettings'
 import { TaskEditor } from '../components/TaskEditor'
 
 const views: [TaskView, string][] = [
-  ['all', '全部'], ['pending', '待处理'], ['active', '运行中'], ['draft', '草稿'], ['done', '已完成'], ['cancelled', '已取消'],
+  ['all', '全部'], ['pending', '待处理'], ['active', '进行中'], ['draft', '草稿'], ['done', '已完成'], ['cancelled', '已取消'],
 ]
-function Projects({ projects, epoch, refresh, pending }: {
-  projects: ReturnType<typeof useList<ProjectSummary>>; epoch: number; refresh: Refresh; pending: number
+
+function Projects({ projects, snapshot, epoch, refresh }: {
+  projects: ReturnType<typeof useList<ProjectSummary>>; snapshot: State; epoch: number; refresh: Refresh
 }) {
-  const [selected, select] = useState('')
-  const [projectQuery, setProjectQuery] = useState('')
+  const [selected, select] = useState('P-inbox')
   const [showArchived, setShowArchived] = useState(false)
   const [search, setSearch] = useState('')
   const [view, setView] = useState<TaskView>('all')
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [newProject, setNewProject] = useState(false)
   const [settings, setSettings] = useState<ProjectSummary>()
   const [createTask, setCreateTask] = useState(false)
   const [target, setTarget] = useState('P-inbox')
+
   const project = useGet<ProjectSummary>(selected ? `/projects/${segment(selected)}` : '', epoch)
   const tasks = useList<TaskRow | Draft>(query('/tasks', { project_id: selected, view, q: search.trim() }), epoch)
-  const matches = projects.data?.filter(project => project.name.toLocaleLowerCase().includes(projectQuery.trim().toLocaleLowerCase())
-    || project.id.toLocaleLowerCase().includes(projectQuery.trim().toLocaleLowerCase())) ?? []
-  const archived = matches.filter(project => project.archived)
-  const active = matches.filter(project => !project.archived).sort((a, b) => Number(b.is_inbox) - Number(a.is_inbox))
-  function projectItem(project: ProjectSummary) {
-    return <button className="project-item" key={project.id} aria-pressed={selected === project.id} onClick={() => select(project.id)}>
-      <span className="project-symbol" aria-hidden="true">{project.is_inbox ? '⌂' : '◇'}</span>
-      <span><strong>{project.name}</strong><small>{project.binding ? '已绑定目录' : '未绑定目录'}</small></span>
-      <span className="count">{project.task_count}</span>
+
+  const projectList = projects.data ?? []
+  const active = useMemo(() =>
+    projectList.filter(p => !p.archived).sort((a, b) => Number(b.is_inbox) - Number(a.is_inbox)),
+    [projectList])
+  const archived = useMemo(() => projectList.filter(p => p.archived), [projectList])
+  const memberNames = useMemo(() => new Map(snapshot.members.map(m => [m.id, m.name])), [snapshot.members])
+  const projectNames = useMemo(() => new Map(projectList.map(p => [p.id, p.name])), [projectList])
+
+  const pendingByProject = useMemo(() => {
+    const taskProject = new Map(snapshot.tasks.map(t => [t.task_id, t.project_id]))
+    const counts = new Map<string, number>()
+    for (const d of snapshot.decisions) {
+      if (d.status !== 'pending_confirm') continue
+      const pid = taskProject.get(d.task_id)
+      if (pid) counts.set(pid, (counts.get(pid) ?? 0) + 1)
+    }
+    return counts
+  }, [snapshot.decisions, snapshot.tasks])
+
+  const childrenByParent = useMemo(() => {
+    const map = new Map<string, TaskRow[]>()
+    for (const t of snapshot.tasks) {
+      if (!t.parent_task_id) continue
+      const list = map.get(t.parent_task_id) ?? []
+      list.push(t)
+      map.set(t.parent_task_id, list)
+    }
+    return map
+  }, [snapshot.tasks])
+
+  const rows = useMemo(() => {
+    const list = tasks.data ?? []
+    const visibleIds = new Set(list.filter((item): item is TaskRow => !('draft_id' in item)).map(t => t.task_id))
+    return list.filter(item => {
+      if ('draft_id' in item) return true
+      return !item.parent_task_id || !visibleIds.has(item.parent_task_id)
+    })
+  }, [tasks.data])
+
+  const totalTasks = useMemo(() => projectList.reduce((sum, p) => sum + p.task_count, 0), [projectList])
+
+  function projectItem(item: ProjectSummary) {
+    const pendingCnt = pendingByProject.get(item.id) ?? 0
+    return <button type="button" className={selected === item.id ? 'project-option on' : 'project-option'}
+      key={item.id} onClick={() => select(item.id)}>
+      <span>{item.name}</span>
+      {pendingCnt > 0 && <span className="pill warn">{pendingCnt}</span>}
+      <small>{item.task_count}</small>
     </button>
   }
-  return <main className="launcher">
-    <aside className="sidebar projects">
-      <div className="section-head"><h2>项目</h2><button onClick={() => setNewProject(true)}>＋ 新建</button></div>
-      <input className="search" aria-label="搜索项目" placeholder="搜索项目" value={projectQuery} onChange={event => setProjectQuery(event.target.value)} />
+
+  return <main className="launch-page">
+    <aside className="project-sidebar">
+      <div className="section-head" style={{ marginBottom: 10 }}>
+        <h2>项目</h2>
+        <button type="button" className="btn sm" onClick={() => setNewProject(true)}>＋ 新建</button>
+      </div>
       <ReadStatus {...projects} error={undefined} />
-      <button className="project-item" aria-pressed={!selected} onClick={() => select('')}>
-        <span className="project-symbol" aria-hidden="true">▤</span><strong>全部任务</strong>
+      {active.map(projectItem)}
+      {archived.length > 0 && <>
+        <div className="pop-sep" />
+        <button type="button" className="project-option" aria-expanded={showArchived} onClick={() => setShowArchived(!showArchived)}>
+          <span className="muted">{showArchived ? '▾' : '▸'} 已归档</span>
+          <small>{archived.length}</small>
+        </button>
+        {showArchived && archived.map(projectItem)}
+      </>}
+      <div className="pop-sep" />
+      <button type="button" className={!selected ? 'project-option on' : 'project-option'} onClick={() => select('')}>
+        <span>全部任务</span>
+        <small>{totalTasks}</small>
       </button>
-      <div className="stack">{active.map(projectItem)}</div>
-      <button className="archive-toggle" aria-expanded={showArchived} onClick={() => setShowArchived(!showArchived)}>
-        {showArchived ? '▾' : '▸'} 归档项目 · {archived.length}
-      </button>
-      {showArchived && <div className="stack">{archived.map(projectItem)}</div>}
     </aside>
-    <section className="content-pane launcher-content">
+
+    <section className="project-main">
       <ReadStatus {...project} />
-      <div className="project-heading">
-        <div className="section-head">
-          <div className="line"><h1>{project.data?.name ?? (selected ? '项目' : '全部任务')}</h1>
-            {project.data?.archived && <Badge state="archived" />}
-            {!selected && <small className="count">未结束 {pending}</small>}
-          </div>
-          <div className="actions">
-            {project.data && <button onClick={() => setSettings(project.data)}>项目设置</button>}
-            <button className="primary" disabled={Boolean(selected && (!project.data || project.data.archived))}
-              onClick={() => { setTarget(selected || 'P-inbox'); setCreateTask(true) }}>＋ 新建任务</button>
-          </div>
+      <div className="proj-head">
+        <div className="proj-head-top">
+          <h1>{project.data?.name ?? (selected ? selected : '全部任务')}</h1>
+          {project.data?.archived && <Badge state="archived" />}
+          {project.data?.is_inbox && <span className="pill gray">收件箱</span>}
+          {!selected && <span className="pill run">未结束 · {snapshot.counts.pending ?? 0}</span>}
+          {project.data?.binding && <code className="proj-dir" title={project.data.binding.canonical_workdir}>{project.data.binding.canonical_workdir}</code>}
+          <div className="spacer" />
+          {project.data && <button type="button" className="btn sm" onClick={() => setSettings(project.data)}>项目设置</button>}
+          <button type="button" className="btn sm primary" disabled={Boolean(selected && (!project.data || project.data.archived))}
+            onClick={() => { setTarget(selected || 'P-inbox'); setCreateTask(true) }}>＋ 新建任务</button>
         </div>
-        {project.data?.goal && <p className="muted">{project.data.goal}</p>}
-        {project.data?.binding && <code className="muted">{project.data.binding.canonical_workdir}</code>}
+        {project.data?.goal && <div className="proj-goal" title={project.data.goal}>{project.data.goal}</div>}
       </div>
-      <div className="list-toolbar">
-        <nav className="tabs" aria-label="筛选任务">{views.map(([id, name]) =>
-          <button key={id} aria-pressed={view === id} onClick={() => setView(id)}>{name}</button>)}</nav>
-        <input className="search" aria-label="搜索任务" placeholder="搜索任务" value={search} onChange={event => setSearch(event.target.value)} />
+
+      <div className="proj-toolbar">
+        <nav className="seg-tabs" aria-label="筛选任务">
+          {views.map(([id, name]) => <button type="button" key={id} className={view === id ? 'on' : ''} onClick={() => setView(id)}>{name}</button>)}
+        </nav>
+        <input className="table-search" aria-label="搜索当前任务列表" placeholder="搜索任务…" value={search} onChange={event => setSearch(event.target.value)} />
+        <span className="c-meta">共 {rows.length} 项</span>
       </div>
-      <ReadStatus {...tasks} />
-      {tasks.data?.length === 0 && <p className="empty">暂无任务</p>}
-      {Boolean(tasks.data?.length) && <div className="task-table">
-        <div className="task-row table-head"><span>任务</span><span>项目</span><span>状态</span><span>版本</span><span>操作</span></div>
-        {tasks.data?.map(item => {
-          const draft = 'draft_id' in item
-          const title = draft ? item.draft_json.title || '未命名草稿' : item.title
-          return <div key={draft ? item.draft_id : item.task_id} className="task-row">
-            <a href={workbench(item.project_id, item.task_id, draft ? item.draft_id : '')}><strong>{title}</strong></a>
-            <span>{projects.data?.find(project => project.id === item.project_id)?.name || item.project_id}</span>
-            <Badge state={draft ? item.status : item.business_state} />
-            <small>v{draft ? item.version : item.spec_revision}</small>
-            <div className="row-action"><MoveProject item={item} projects={projects.data ?? []} onMoved={refresh} /></div>
-          </div>
-        })}
-      </div>}
+
+      <div className="proj-scroll">
+        <ReadStatus {...tasks} />
+        {!tasks.loading && rows.length === 0 && <div className="empty-card">
+          <span>暂无任务</span>
+          {!(selected && project.data?.archived) && <button type="button" className="btn sm primary"
+            onClick={() => { setTarget(selected || 'P-inbox'); setCreateTask(true) }}>＋ 新建任务</button>}
+        </div>}
+        {rows.length > 0 && <table className="ptable">
+          <thead>
+            <tr>
+              <th>任务</th>
+              <th>所属项目</th>
+              <th>承办成员</th>
+              <th>状态</th>
+              <th>版本</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(item => {
+              const draft = 'draft_id' in item
+              const key = draft ? item.draft_id : item.task_id
+              const title = draft ? item.draft_json.title || '未命名草稿' : item.title
+              const children = draft ? [] : (childrenByParent.get(item.task_id) ?? [])
+              const isExpanded = Boolean(expanded[key])
+              const ownerId = draft ? item.draft_json.owner_member_id : item.owner_member_id
+              const owner = ownerId ? (memberNames.get(ownerId) ?? ownerId) : '未分配'
+              return <Fragment key={key}>
+                <tr className="pt-row">
+                  <td>
+                    <div className="pt-title-cell">
+                      {children.length > 0 ? <button type="button" className="pt-exp" aria-expanded={isExpanded}
+                        title={isExpanded ? '收起子任务' : `展开 ${children.length} 个子任务`}
+                        onClick={() => setExpanded(prev => ({ ...prev, [key]: !prev[key] }))}>{isExpanded ? '▾' : '▸'}</button>
+                        : <span className="pt-exp" aria-hidden="true" />}
+                      <a className="pt-link" href={workbench(item.project_id, item.task_id, draft ? item.draft_id : '')}>{title}</a>
+                      <span className="pt-id mono">{draft ? item.draft_id : item.task_id}</span>
+                      {children.length > 0 && <span className="count">{children.length}</span>}
+                    </div>
+                  </td>
+                  <td>{projectNames.get(item.project_id) || item.project_id}</td>
+                  <td>{owner}</td>
+                  <td><Badge state={draft ? item.status : item.business_state} /></td>
+                  <td className="mono">v{draft ? item.version : item.spec_revision}</td>
+                  <td><MoveProject item={item} projects={projectList} onMoved={refresh} compact /></td>
+                </tr>
+                {isExpanded && children.length > 0 && <tr className="pt-subrow">
+                  <td colSpan={6}>
+                    <div className="pt-sublist">
+                      {children.map(child => <a key={child.task_id} className="pt-subitem" href={workbench(child.project_id, child.task_id)}>
+                        <Badge state={child.business_state} />
+                        <strong>{child.title}</strong>
+                        <span className="pt-id mono">{child.task_id}</span>
+                        <span className="spacer" />
+                        <span className="muted">{child.owner_member_id ? (memberNames.get(child.owner_member_id) ?? child.owner_member_id) : '未分配'}</span>
+                      </a>)}
+                    </div>
+                  </td>
+                </tr>}
+              </Fragment>
+            })}
+          </tbody>
+        </table>}
+      </div>
     </section>
+
     {newProject && <NewProject refresh={refresh} onClose={() => setNewProject(false)}
       onCreated={id => { setNewProject(false); select(id) }} />}
     {settings && <ProjectSettings project={settings} epoch={epoch} refresh={refresh} onClose={() => setSettings(undefined)} />}
-    {createTask && <Dialog title="新建任务" onClose={() => setCreateTask(false)} drawer>
+    {createTask && <Dialog title="新建任务" onClose={() => setCreateTask(false)} wide>
       <label>所属项目<select value={target} onChange={event => setTarget(event.target.value)}>
-        {projects.data?.filter(project => !project.archived).map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+        {active.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
       </select></label>
       <TaskEditor key={target} project={target} epoch={epoch} refresh={refresh}
         onSaved={id => { setCreateTask(false); openTask(target, '', id) }}
@@ -104,16 +208,26 @@ function Projects({ projects, epoch, refresh, pending }: {
   </main>
 }
 
-export default function Launcher(props: Parameters<typeof Projects>[0]) {
-  const [tab, setTab] = useState<'projects' | 'members' | 'roles' | 'pools' | 'assistant'>('projects')
+export default function Launcher({ projects, snapshot, epoch, refresh, pendingButton, topRight, banner }: {
+  projects: ReturnType<typeof useList<ProjectSummary>>; snapshot: State; epoch: number; refresh: Refresh
+  pendingButton: ReactNode; topRight: ReactNode; banner: ReactNode
+}) {
+  const [tab, setTab] = useState<'projects' | 'members' | 'roles'>('projects')
   return <>
-    <nav className="launcher-tabs tabs" aria-label="大厅导航">
-      <button aria-pressed={tab === 'projects'} onClick={() => setTab('projects')}>项目与任务</button>
-      <button aria-pressed={tab === 'members'} onClick={() => setTab('members')}>共享成员</button>
-      <button aria-pressed={tab === 'pools'} onClick={() => setTab('pools')}>共享额度池</button>
-      <button aria-pressed={tab === 'assistant'} onClick={() => setTab('assistant')}>助理策略</button>
-      <button aria-pressed={tab === 'roles'} onClick={() => setTab('roles')}>角色与任命</button>
-    </nav>
-    {tab === 'projects' ? <Projects {...props} /> : <Management key={tab} mode={tab} epoch={props.epoch} refresh={props.refresh} />}
+    <header className="topbar">
+      <a href="#/" className="logo"><img src="./logo.svg" alt="星河" />星河</a>
+      <nav className="launcher-tabs" aria-label="全局管理">
+        <button type="button" className={tab === 'projects' ? 'on' : ''} aria-current={tab === 'projects' ? 'page' : undefined} onClick={() => setTab('projects')}>项目</button>
+        <button type="button" className={tab === 'members' ? 'on' : ''} aria-current={tab === 'members' ? 'page' : undefined} onClick={() => setTab('members')}>成员与额度</button>
+        <button type="button" className={tab === 'roles' ? 'on' : ''} aria-current={tab === 'roles' ? 'page' : undefined} onClick={() => setTab('roles')}>角色与任命</button>
+      </nav>
+      <div className="spacer" />
+      {pendingButton}
+      {topRight}
+    </header>
+    {banner}
+    {tab === 'projects'
+      ? <Projects projects={projects} snapshot={snapshot} epoch={epoch} refresh={refresh} />
+      : <Management key={tab} mode={tab} epoch={epoch} refresh={refresh} policy={snapshot.assistant_policy} />}
   </>
 }

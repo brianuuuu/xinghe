@@ -21,20 +21,28 @@ const labels: Record<string, string> = {
 export { parseRefs, refText } from '../lib/composer'
 export const label = (value: string) => Object.hasOwn(labels, value) ? labels[value] : value
 export const date = (value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false })
+export const shortTime = (value: string) => new Date(value).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 export const lines = (value: string) => value.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
 export const value = (form: FormData, name: string) => String(form.get(name) ?? '')
+export function initials(name: string): string {
+  const clean = name.trim()
+  if (!clean) return '?'
+  const parts = clean.split(/[\s\-_]+/).filter(Boolean)
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase()
+  return clean.slice(0, 2).toUpperCase()
+}
 
 export function Badge({ state }: { state: string }) {
   return <span className="badge" data-state={state}>{label(state)}</span>
 }
 export function ErrorBox({ error, retry }: { error?: string; retry?: () => void }) {
-  return error ? <div className="error" role="alert">{error}{retry && <button type="button" onClick={retry}>重试</button>}</div> : null
+  return error ? <div className="error" role="alert"><span>{error}</span>{retry && <button type="button" className="btn sm" onClick={retry}>重试</button>}</div> : null
 }
 export function ReadStatus({ error, loading, retry }: { error?: string; loading: boolean; retry: () => void }) {
   return error ? <ErrorBox error={error} retry={retry} /> : loading ? <p className="muted" role="status">加载中…</p> : null
 }
-export function Dialog({ title, onClose, children, drawer = false }: {
-  title: string; onClose: () => void; children: ReactNode; drawer?: boolean
+export function Dialog({ title, onClose, children, drawer = false, wide = false }: {
+  title: string; onClose: () => void; children: ReactNode; drawer?: boolean; wide?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
@@ -43,7 +51,7 @@ export function Dialog({ title, onClose, children, drawer = false }: {
     dialog?.showModal()
     return () => { dialog?.close() }
   }, [])
-  return <dialog ref={ref} className={drawer ? 'drawer' : 'modal'} aria-labelledby={id}
+  return <dialog ref={ref} className={drawer ? 'drawer' : wide ? 'modal wide' : 'modal'} aria-labelledby={id}
     onCancel={event => { event.preventDefault(); onClose() }}
     onClick={event => {
       if (event.target !== event.currentTarget) return
@@ -51,8 +59,11 @@ export function Dialog({ title, onClose, children, drawer = false }: {
       if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) onClose()
     }}>
     <section className="dialog-content">
-      <div className="section-head"><h2 id={id}>{title}</h2><button type="button" onClick={onClose} aria-label="关闭">×</button></div>
-      {children}
+      <div className="dialog-head">
+        <h2 id={id}>{title}</h2>
+        <button type="button" className="btn ghost sm" onClick={onClose} aria-label="关闭">✕</button>
+      </div>
+      <div className="dialog-body">{children}</div>
     </section>
   </dialog>
 }
@@ -67,7 +78,7 @@ export function Form({ action, children, className = '', submit, danger = false 
   }}>
     <fieldset disabled={busy}>{children}
       <ErrorBox error={error} />
-      <div className="actions"><button className={danger ? 'danger' : 'primary'}>{busy ? '提交中…' : submit}</button></div>
+      <div className="form-actions"><button className={danger ? 'btn danger' : 'btn primary'}>{busy ? '提交中…' : submit}</button></div>
     </fieldset>
   </form>
 }
@@ -103,10 +114,11 @@ export function ArtifactLinks({ artifacts, context }: {
           event.preventDefault()
           void run(() => downloadArtifact(file.object.sha256, context, file.path.split(/[\\/]/).at(-1) || file.object.sha256))
         }}>{file.path}</a> : <span className="error">无效附件（integrity_error）</span>}
-      {file.object.size !== undefined && <small>{file.object.size.toLocaleString()} B</small>}
+      {file.object.size !== undefined && <small className="muted">{file.object.size.toLocaleString()} B</small>}
     </li>)}</ul>
   </>
 }
 export function Refs({ list }: { list?: FixedRef[] | null }) {
-  return <ul className="refs">{list?.map((ref, index) => <li key={index}><code>{refText(ref)}</code></li>)}</ul>
+  if (!list?.length) return null
+  return <ul className="refs">{list.map((ref, index) => <li key={index}><code>{refText(ref)}</code></li>)}</ul>
 }
