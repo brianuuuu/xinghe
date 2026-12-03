@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/brianuuuu/xinghe/internal/domain"
 )
@@ -16,6 +17,9 @@ func (a *AntigravityAdapter) Start(ctx context.Context, s domain.RunSpec, input 
 	args := []string{"--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"}
 	if s.CLI.Model != "" {
 		args = append(args, "--model", s.CLI.Model)
+	}
+	if effort := strings.TrimSpace(s.CLI.ReasoningEffort); effort != "" {
+		args = append(args, "--effort", effort)
 	}
 	if s.Workdir != "" {
 		args = append(args, "--add-dir", s.Workdir)

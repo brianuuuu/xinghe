@@ -1,46 +1,99 @@
 import { useState } from 'react'
 import { api, segment } from '../lib/api'
 import { useAction, useGet, useList, type Refresh } from '../lib/hooks'
-import type { Appointment, AssistantPolicy, Member, Probe, QuotaPool, Revision, Role } from '../lib/types'
+import { effortLabel, harnessName } from '../lib/quota'
+import type { Appointment, AssistantPolicy, Harness, HarnessSnapshot, Member, Probe, Revision, Role } from '../lib/types'
 import { Badge, Check, Dialog, ErrorBox, Field, Form, initials, lines, ReadStatus, value } from './common'
 import { AssistantPolicyCard, PolicyEditorDialog } from './AssistantPolicy'
-import { QuotaBadge, QuotaPoolsSection } from './QuotaPools'
+import { HarnessQuotaBadge, HarnessQuotaSection } from './QuotaPools'
 
-function MemberEditor({ member, roles, pools, done }: { member?: Member; roles: Role[]; pools: QuotaPool[]; done: () => void }) {
-  const initial = member?.quota_pool_id ?? ''
-  const [pool, setPool] = useState(initial && !pools.some(item => item.id === initial) ? 'manual' : initial)
+function MemberEditor({ member, roles, harnesses, refresh, done }: {
+  member?: Member; roles: Role[]; harnesses: HarnessSnapshot[]; refresh: Refresh; done: () => void
+}) {
+  const [harness, setHarness] = useState<Harness>(member?.harness ?? 'codex')
+  const snap = harnesses.find(h => h.harness === harness)
+  const models = snap?.models ?? []
+  const [model, setModel] = useState(() => member?.model ?? models[0]?.id ?? '')
+  const selectedModel = models.find(item => item.id === model)
+  const efforts = selectedModel?.reasoning_efforts ?? []
+  const [effort, setEffort] = useState(() => member?.cli_config.reasoning_effort ?? selectedModel?.default_reasoning_effort ?? '')
+  const sync = useAction()
+
+  function changeHarness(next: Harness) {
+    setHarness(next)
+    const nextModels = harnesses.find(h => h.harness === next)?.models ?? []
+    const first = nextModels[0]
+    setModel(first?.id ?? '')
+    setEffort(first?.default_reasoning_effort ?? '')
+  }
+
+  function changeModel(nextModelId: string) {
+    setModel(nextModelId)
+    const found = models.find(item => item.id === nextModelId)
+    setEffort(found?.default_reasoning_effort ?? '')
+  }
+
   return <Dialog title={member ? `编辑成员 · ${member.name}` : '新增成员'} onClose={done}>
     <Form submit={member ? '保存成员' : '创建成员'} action={async fields => {
+      const chosenModel = member ? member.model : (models.length > 0 ? model : value(fields, 'model').trim())
       const config = {
-        name: value(fields, 'name'), default_role_id: value(fields, 'role'), quota_pool_id: pool === 'manual' ? value(fields, 'pool').trim() : pool,
+        name: value(fields, 'name'),
+        default_role_id: value(fields, 'role'),
+        quota_pool_id: member?.quota_pool_id ?? '',
         cli_config: {
-          executable: value(fields, 'executable'), args: lines(value(fields, 'args')),
+          executable: value(fields, 'executable'),
+          args: lines(value(fields, 'args')),
+          reasoning_effort: effort,
           credential_ref: value(fields, 'credential_ref'),
         },
         can_be_assistant: fields.has('assistant'),
       }
       await api(member ? `/members/${segment(member.id)}` : '/members', member ? 'PATCH' : 'POST', {
-        ...config, ...(member ? { expected_version: member.version } : { harness: value(fields, 'harness'), model: value(fields, 'model') }),
+        ...config, ...(member ? { expected_version: member.version } : { harness, model: chosenModel }),
       })
       done()
     }}>
       <Field name="name" initial={member?.name} required>名称</Field>
-      {member ? <dl className="facts"><dt>Harness</dt><dd className="mono">{member.harness}</dd><dt>固定模型</dt><dd className="mono">{member.model}</dd></dl> : <div className="field-row">
-        <label>Harness<select name="harness"><option value="codex">Codex</option><option value="antigravity">Antigravity</option></select></label>
-        <Field name="model" required>固定模型</Field>
+      {member ? <dl className="facts">
+        <dt>Harness</dt><dd className="mono">{harnessName(member.harness)}</dd>
+        <dt>固定模型</dt><dd className="mono">{member.model}</dd>
+      </dl> : <div className="field-row">
+        <label>Harness<select value={harness} onChange={event => changeHarness(event.target.value as Harness)}>
+          <option value="codex">Codex</option>
+          <option value="antigravity">Antigravity</option>
+        </select></label>
+        {models.length > 0 ? <label>固定模型
+          <select value={model} onChange={event => changeModel(event.target.value)} required>
+            {!models.some(item => item.id === model) && <option value="">选择模型</option>}
+            {models.map(item => <option key={item.id} value={item.id}>{item.display_name} ({item.id})</option>)}
+          </select>
+        </label> : <Field name="model" initial={model} required>固定模型</Field>}
       </div>}
+
       <div className="field-row">
+        <label>思考强度
+          <select value={effort} onChange={event => setEffort(event.target.value)}>
+            <option value="">默认</option>
+            {efforts.map(opt => <option key={opt.effort} value={opt.effort}>{effortLabel(opt.effort)}</option>)}
+            {effort && !efforts.some(opt => opt.effort === effort) && <option value={effort}>{effortLabel(effort)}</option>}
+          </select>
+        </label>
         <label>默认角色<select name="role" defaultValue={member?.default_role_id}>
-          <option value="">无</option>{roles.filter(role => !role.archived || role.id === member?.default_role_id).map(role =>
+          <option value="">无</option>
+          {roles.filter(role => !role.archived || role.id === member?.default_role_id).map(role =>
             <option key={role.id} value={role.id}>{role.name}</option>)}
         </select></label>
-        <label>共享额度池<select value={pool} onChange={event => setPool(event.target.value)}>
-          <option value="">无</option>
-          {pools.filter(item => !item.archived || item.id === initial).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          <option value="manual">手动输入 ID</option>
-        </select></label>
       </div>
-      {pool === 'manual' && <Field name="pool" initial={initial}>额度池 ID</Field>}
+
+      {!member && <div className="line">
+        <button type="button" className="btn sm ghost" disabled={sync.busy} onClick={() => void sync.run(async () => {
+          await api('/harnesses/refresh', 'POST')
+          refresh()
+        })}>{sync.busy ? '刷新模型中…' : '刷新模型列表'}</button>
+        {models.length > 0 && <small className="muted">已同步 {models.length} 个模型</small>}
+      </div>}
+      <ErrorBox error={sync.error} />
+
       <Check name="assistant" initial={member?.can_be_assistant}>允许担任助理</Check>
       <details>
         <summary>CLI 配置</summary>
@@ -54,12 +107,13 @@ function MemberEditor({ member, roles, pools, done }: { member?: Member; roles: 
   </Dialog>
 }
 
-function MemberCard({ member, role, pool, isAssistant, onEdit, onAssistant, refresh }: {
-  member: Member; role?: Role; pool?: QuotaPool; isAssistant: boolean
+function MemberCard({ member, role, harness, isAssistant, onEdit, onAssistant, refresh }: {
+  member: Member; role?: Role; harness?: HarnessSnapshot; isAssistant: boolean
   onEdit: () => void; onAssistant: () => void; refresh: Refresh
 }) {
   const action = useAction()
   const [probe, setProbe] = useState<Probe>()
+  const effort = member.cli_config.reasoning_effort
   return <article className="cfg-item">
     <div className="avatar">{initials(member.name)}</div>
     <div className="cfg-main">
@@ -69,10 +123,10 @@ function MemberCard({ member, role, pool, isAssistant, onEdit, onAssistant, refr
         {isAssistant && <button type="button" className="pill brand" onClick={onAssistant}>助理 L1 ▾</button>}
         {!isAssistant && member.can_be_assistant && <span className="pill gray">可任助理</span>}
       </div>
-      <small className="mono">{member.harness} · {member.model}</small>
+      <small className="mono">{[member.harness, member.model, effort].filter(Boolean).join(' · ')}</small>
       <div className="line">
-        <small>{[role?.name && `默认角色 ${role.name}`, pool?.name || member.quota_pool_id || '未绑定额度池'].filter(Boolean).join(' · ')}</small>
-        <QuotaBadge pool={pool} />
+        {role?.name && <small>默认角色 {role.name}</small>}
+        <HarnessQuotaBadge harness={harness} />
       </div>
       <div className="card-actions">
         <button type="button" className="btn sm" disabled={action.busy} onClick={onEdit}>编辑</button>
@@ -165,15 +219,14 @@ function AppointmentEditor({ id, roles, members, close, refresh }: {
   </Dialog>
 }
 
-export function Management({ mode, epoch, refresh, policy }: {
-  mode: 'members' | 'roles'; epoch: number; refresh: Refresh; policy?: AssistantPolicy
+export function Management({ mode, epoch, refresh, policy, harnesses }: {
+  mode: 'members' | 'roles'; epoch: number; refresh: Refresh; policy?: AssistantPolicy; harnesses: HarnessSnapshot[]
 }) {
   const [section, setSection] = useState<{ type: 'member'; member?: Member } | { type: 'role' | 'appointment'; id: string }>()
   const [asstEdit, setAsstEdit] = useState<{ policy: AssistantPolicy; clear: boolean }>()
   const [asstNotice, setAsstNotice] = useState<number>()
   const roles = useList<Role>('/roles', epoch)
   const members = useList<Member>('/members', epoch)
-  const pools = useList<QuotaPool>(mode === 'members' ? '/quota-pools' : '', epoch)
   const appointments = useList<Appointment>(mode === 'roles' ? '/appointments' : '', epoch)
   const close = () => setSection(undefined)
 
@@ -191,18 +244,18 @@ export function Management({ mode, epoch, refresh, policy }: {
           </div>
         </div>
         {asstNotice !== undefined && <small className="muted" role="status">草稿失效 {asstNotice} 条</small>}
-        <ReadStatus {...members} /><ReadStatus {...roles} /><ReadStatus {...pools} />
+        <ReadStatus {...members} /><ReadStatus {...roles} />
         {members.data?.length === 0 && <p className="muted">暂无成员</p>}
         <div className="cfg-list">
           {members.data?.map(member => <MemberCard key={member.id} member={member} refresh={refresh}
             role={roles.data?.find(r => r.id === member.default_role_id)}
-            pool={pools.data?.find(pool => pool.id === member.quota_pool_id)}
+            harness={harnesses.find(h => h.harness === member.harness)}
             isAssistant={policy?.member_id === member.id}
             onEdit={() => setSection({ type: 'member', member })}
             onAssistant={() => policy && setAsstEdit({ policy, clear: false })} />)}
         </div>
       </section>
-      <QuotaPoolsSection epoch={epoch} refresh={refresh} members={members.data ?? []} />
+      <HarnessQuotaSection harnesses={harnesses} members={members.data ?? []} onRefresh={refresh} />
     </> : <>
       <section>
         <div className="section-head">
@@ -251,7 +304,7 @@ export function Management({ mode, epoch, refresh, policy }: {
         </div>
       </section>
     </>}
-    {section?.type === 'member' && <MemberEditor member={section.member} roles={roles.data ?? []} pools={pools.data ?? []} done={() => { close(); refresh() }} />}
+    {section?.type === 'member' && <MemberEditor member={section.member} roles={roles.data ?? []} harnesses={harnesses} refresh={refresh} done={() => { close(); refresh() }} />}
     {section?.type === 'role' && <RoleEditor id={section.id} close={close} refresh={refresh} />}
     {section?.type === 'appointment' && <AppointmentEditor id={section.id} close={close} refresh={refresh} roles={roles.data ?? []} members={members.data ?? []} />}
     {asstEdit && <PolicyEditorDialog {...asstEdit} epoch={epoch} close={() => setAsstEdit(undefined)} done={stale => {

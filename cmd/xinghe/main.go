@@ -85,6 +85,7 @@ func run() error {
 		Backups:       backups,
 		Flow:          components.flow,
 		Processes:     components.processes,
+		Harnesses:     components.harnesses,
 		Executor:      components.executor,
 		Transactions:  boot.DB,
 		Outbox:        boot.DB,
@@ -98,6 +99,7 @@ func run() error {
 	components.server = server.New(cfg)
 	srv := components.server
 	components.start(background)
+	components.startHarnesses(background)
 	components.startSSE(background)
 	adminPassword = ""
 

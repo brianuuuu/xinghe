@@ -113,6 +113,9 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, a store.AdminSess
 		s.backupRoute(w, r, a, parts)
 		return
 	}
+	if s.harnessRoute(w, r, parts) {
+		return
+	}
 	if s.assistantQuotaRoute(w, r, a, parts) {
 		return
 	}

@@ -2,8 +2,10 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 
 	"github.com/brianuuuu/xinghe/internal/domain"
 )
@@ -14,6 +16,9 @@ func (a *CodexAdapter) Start(ctx context.Context, s domain.RunSpec, input io.Rea
 	args := []string{"exec", "--ephemeral", "--skip-git-repo-check"}
 	if s.CLI.Model != "" {
 		args = append(args, "-m", s.CLI.Model)
+	}
+	if effort := strings.TrimSpace(s.CLI.ReasoningEffort); effort != "" {
+		args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", effort))
 	}
 	dir := s.Workdir
 	if dir == "" {

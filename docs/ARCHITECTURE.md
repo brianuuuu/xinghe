@@ -330,9 +330,13 @@ Launcher / Workbench ──(HTTP JSON + 幂等键)──▶ server ──▶ doc
 
 > **Skill 边界**：v1 不自建跨厂家 Skill 加载器；成员本地自带 Skill 作为黑盒能力保留，星河托管的方法/操作清单以固定版本参考文档随 Context Pack 显式注入。
 
-### 5.3 全局成员、共享额度与助理热切换
+### 5.3 全局成员、Harness 周期额度采集与助理热切换
 
-- **成员与共享池**：成员固定绑定 `harness + model`（换模型新建成员，旧成员停用不删）；多成员共享同 `quota_pool` 时按池计量不重复累加；无法采集的真实用量以 `NULL` 显式标「未知」，人工校准追加 `usage_records` 不篡改旧 Run 记录。
+- **成员与固定模型 / 思考强度**：成员固定绑定 `harness + model`（换模型新建成员，旧成员停用不删），并在 `cli_config.reasoning_effort` 中配置所选模型支持的思考强度（Codex 映射为 `-c model_reasoning_effort=...`，Antigravity 映射为 `--effort ...`）。
+- **Harness 周期采集（额度、最新模型与思考强度）**：由 Go 服务端后台周期采集（默认每 2 分钟刷新一次，并支持管理员主动触发立即刷新），无需用户手工创建/设置额度上限：
+  - **Codex**：只读解析 `%CODEX_HOME%`（优先 `CODEX_HOME`，默认 `~/.codex`）的 `auth.json` 与 Windows 凭据管理器（`cli|<sha256[:16]>.Codex Auth`，不刷新、不修改、不持久化 OAuth Token），经系统代理定期请求 `https://chatgpt.com/backend-api/wham/usage` 获取主窗口/周期窗口/附加模型/代码审查额度及重置时间，离线时降级读取 `sessions/*.jsonl` 最新 `rate_limits` 本地快照；同步从在线模型接口或 `%CODEX_HOME%/models_cache.json` 获取最新模型列表及每个模型支持的 `reasoning_efforts` 与默认强度。
+  - **Antigravity (`agy`)**：周期执行 `agy models` 与能力检测获取最新模型列表及支持的 `--effort` 思考强度；在官方 CLI 尚未提供额度接口前，额度状态诚实标注为 `unsupported`（未知），绝不伪造数值。
+  - 历史 `quota_pools` / `usage_records` 不可变流水结构继续保留以支持审计与兼容；无法采集的真实额度始终显式标「未知」，绝不以 `0` 冒充。
 - **助理热切换与无助理可用**：切换助理仅更新 `assistant_policies` 单行（要求 `can_be_assistant=1` 与有效助理任命），旧 `pending_confirm` 草稿自动标 `stale` 并停止旧助理 Run，零代码改动；无助理时工作台与大厅全部核心路径均可手动闭环（L2/L3 仅保留枚举，v1 接口拒绝启用）。
 
 | 上下文与策略细则 | 强制约束 |
@@ -372,7 +376,7 @@ Launcher / Workbench ──(HTTP JSON + 幂等键)──▶ server ──▶ doc
 |---|---|---|
 | 非交互调用 | `codex exec` | `agy --input-format stream-json --output-format stream-json --disable-slash-commands` |
 | 可选结构化输出 | `--output-schema <schema>` + `-o <file>` | `--output-format json --json-schema <small-schema>` |
-| 模型与目录边界 | 固定模型显式配置，按两态目录模型限定工作目录 | `--model <model>`、`--add-dir <path>`（无头模式默认不挂载工作区，契合两态目录模型）、`--mode <plan\|accept-edits\|auto>`、`--disable-slash-commands` |
+| 模型与目录边界 | 固定模型显式配置（`-m` + 可选 `-c model_reasoning_effort=...`），按两态目录模型限定工作目录 | `--model <model>`、可选 `--effort <level>`、`--add-dir <path>`（无头模式默认不挂载工作区，契合两态目录模型）、`--mode <plan\|accept-edits\|auto>`、`--disable-slash-commands` |
 | 长提示与流 | 参数数组启动 + `stdin` 传长提示；双流并发 drain 防死锁 | `stdin` 写入一行 `{"event":"user","message":{"content":"<prompt>"}}` 后关闭；`stdout` 输出 NDJSON 事件，成功答复位于 `event=result` 的 `result.response`；同样并发读取 stdout 与 stderr |
 | Windows 启动与清理 | 解析原生 `.exe` 或固定 `node.exe + JS`（避开 `.ps1` shim）；`suspended` 启动加入 `kill-on-job-close` **Job Object** 后再 `resume`；记 PID + 创建时间 + Job 身份；停止超时强杀整棵进程树，无法确认即置 `unknown` 并保锁 | 同左 |
 
@@ -441,7 +445,9 @@ Launcher / Workbench ──(HTTP JSON + 幂等键)──▶ server ──▶ doc
 | GET | /auth/session | 当前身份 | 否 | → principal_id、expires_at、service_generation |
 | DELETE | /auth/session | 撤销本会话 | 是 | → revoked_at；无数据库行删除 |
 | GET | /health | 健康/冷启动/能力 | 否 | → readiness、init_completed_at、data_format_version、SQLite/CLI Probe、degraded_reasons |
-| GET | /state | 两页面一致性刷新 | 否 | project_id/task_id、limit → 页面所需实体首屏、聚合计数、read_at_seq、service_generation |
+| GET | /state | 两页面一致性刷新 | 否 | project_id/task_id、limit → 页面所需实体首屏、聚合计数、harnesses 周期采集快照、read_at_seq、service_generation |
+| GET | /harnesses | 获取各 Harness 最新额度与模型快照 | 否 | → items（含 harness、cli_version、available、models 含 reasoning_efforts、quota 含 windows/reset_at/source/plan_type/credits/observed_at） |
+| POST | /harnesses/refresh | 立即触发 Harness 额度与模型同步 | 是 | → 刷新后的 items 快照（受会话、Origin、CSRF 与幂等键保护） |
 | GET | /backups | 备份列表及结果 | 否 | → job_id、status、manifest_hash、verified_at |
 | POST | /backups | 请求一致性备份 | 是 | reason → job_id、status=queued |
 | GET | /backups/{id} | 备份状态/清单 | 否 | → status、manifest、errors；不返回管理员凭据 |

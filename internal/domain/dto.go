@@ -189,11 +189,52 @@ type Candidate struct {
 	ProcessTreeStopped    bool
 }
 type CLIConfig struct {
-	Harness       Harness
-	Executable    string
-	Args          []string
-	Model         string
-	CredentialRef string
+	Harness         Harness
+	Executable      string
+	Args            []string
+	Model           string
+	ReasoningEffort string
+	CredentialRef   string
+}
+type ReasoningEffortOption struct {
+	Effort      string
+	Description string
+}
+type HarnessModel struct {
+	ID                     string
+	DisplayName            string
+	Description            string
+	DefaultReasoningEffort string
+	ReasoningEfforts       []ReasoningEffortOption
+}
+type QuotaWindow struct {
+	Name             string
+	UsedPercent      float64
+	RemainingPercent float64
+	WindowSeconds    int64
+	ResetAt          *time.Time
+}
+type HarnessQuota struct {
+	Source        string
+	AccountLabel  string
+	PlanType      string
+	HasCredits    bool
+	Unlimited     bool
+	CreditBalance string
+	LimitReached  bool
+	Windows       []QuotaWindow
+	ObservedAt    *time.Time
+	Error         string
+}
+type HarnessSnapshot struct {
+	Harness      Harness
+	CLIVersion   string
+	Available    bool
+	Models       []HarnessModel
+	ModelsSource string
+	ModelsError  string
+	Quota        HarnessQuota
+	SyncedAt     *time.Time
 }
 type CLICapabilities struct {
 	Harness          Harness

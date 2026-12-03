@@ -44,7 +44,7 @@ func ValidateNewMember(m domain.Member) error {
 			}
 		}
 	}
-	for _, v := range append([]string{c.Executable, m.Model}, c.Args...) {
+	for _, v := range append([]string{c.Executable, m.Model, c.ReasoningEffort}, c.Args...) {
 		if strings.ContainsAny(v, "\x00\r\n") {
 			return fail(domain.ErrInvalidRequest, "invalid CLI config")
 		}
@@ -55,8 +55,15 @@ func ValidateNewMember(m domain.Member) error {
 			}
 		}
 	}
+	if effort := strings.TrimSpace(c.ReasoningEffort); effort != "" {
+		switch effort {
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
+		default:
+			return fail(domain.ErrInvalidRequest, "invalid reasoning effort")
+		}
+	}
 	for _, arg := range c.Args {
-		if strings.HasPrefix(arg, "-m") || strings.HasPrefix(arg, "-c") || strings.HasPrefix(arg, "--model") || strings.HasPrefix(arg, "--config") || strings.HasPrefix(arg, "--profile") || arg == "-p" {
+		if strings.HasPrefix(arg, "-m") || strings.HasPrefix(arg, "-c") || strings.HasPrefix(arg, "--model") || strings.HasPrefix(arg, "--effort") || strings.HasPrefix(arg, "--config") || strings.HasPrefix(arg, "--profile") || arg == "-p" {
 			return fail(domain.ErrInvalidRequest, "model or configuration overrides are forbidden")
 		}
 	}

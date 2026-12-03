@@ -4,7 +4,7 @@ import { connectEvents, type Connection } from './lib/events'
 import { errorText, useAction, useList } from './lib/hooks'
 import { nextTheme, savedTheme, setTheme, themeGlyph, themeLabel, type Theme } from './lib/theme'
 import { readRoute } from './lib/router'
-import type { ProjectSummary, Session, State } from './lib/types'
+import type { HarnessSnapshot, ProjectSummary, Session, State } from './lib/types'
 import { ErrorBox } from './components/common'
 import { Jobs, knownExports, rememberExports } from './components/Jobs'
 import { DecisionDrawer } from './components/Decisions'
@@ -138,6 +138,26 @@ function SignedIn({ session, themeButton, onLogout }: {
     })
     return () => controller.abort()
   }, [request, loadState])
+
+  useEffect(() => {
+    if (!snapshot) return
+    const pendingSync = Boolean(snapshot.harnesses?.some(h => !h.synced_at))
+    const controller = new AbortController()
+    const pull = () => {
+      void api<{ items: HarnessSnapshot[] }>('/harnesses', 'GET', undefined, controller.signal).then(res => {
+        if (!controller.signal.aborted && Array.isArray(res.items)) {
+          setSnapshot(prev => prev ? { ...prev, harnesses: res.items } : prev)
+        }
+      }).catch(() => { /* Background poll ignores transient errors. */ })
+    }
+    const initial = pendingSync ? setTimeout(pull, 2500) : undefined
+    const interval = setInterval(pull, 60_000)
+    return () => {
+      controller.abort()
+      if (initial) clearTimeout(initial)
+      clearInterval(interval)
+    }
+  }, [Boolean(snapshot), Boolean(snapshot?.harnesses?.some(h => !h.synced_at))])
 
   const readError = error || action.error
   const pendingCount = snapshot?.counts.pending_decisions ?? 0

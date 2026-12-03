@@ -291,6 +291,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 			cursor = p.NextCursor
 		}
 		data["counts"] = counts
+		data["harnesses"] = s.harnessSnapshots()
 		return nil
 	})
 	s.respond(w, r, 200, data, e)

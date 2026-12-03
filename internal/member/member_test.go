@@ -34,9 +34,15 @@ func TestFixedMember(t *testing.T) {
 	}
 	model := "other"
 	h := domain.HarnessAntigravity
-	for _, p := range []MemberPatch{{Model: &model}, {Harness: &h}, {CLIConfig: &domain.CLIConfig{Model: model}}, {CLIConfig: &domain.CLIConfig{Args: []string{"--api-key=secret"}}}, {CLIConfig: &domain.CLIConfig{CredentialRef: "plaintext"}}, {CLIConfig: &domain.CLIConfig{Args: []string{"--model=other"}}}} {
+	for _, p := range []MemberPatch{{Model: &model}, {Harness: &h}, {CLIConfig: &domain.CLIConfig{Model: model}}, {CLIConfig: &domain.CLIConfig{Args: []string{"--api-key=secret"}}}, {CLIConfig: &domain.CLIConfig{CredentialRef: "plaintext"}}, {CLIConfig: &domain.CLIConfig{Args: []string{"--model=other"}}}, {CLIConfig: &domain.CLIConfig{Args: []string{"--effort=high"}}}, {CLIConfig: &domain.CLIConfig{ReasoningEffort: "invalid-tier"}}} {
 		_, e := ApplyMemberPatch(m, p)
 		code(t, e, domain.ErrInvalidRequest)
+	}
+	effortPatch := domain.CLIConfig{ReasoningEffort: "xhigh"}
+	withEffort, e := ApplyMemberPatch(m, MemberPatch{CLIConfig: &effortPatch})
+	code(t, e, "")
+	if withEffort.CLIConfig.ReasoningEffort != "xhigh" {
+		t.Fatalf("expected xhigh reasoning effort, got %+v", withEffort.CLIConfig)
 	}
 	name := "new"
 	enabled := false

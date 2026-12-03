@@ -28,6 +28,7 @@ type Config struct {
 	Backups              store.BackupStore
 	Flow                 *docflow.Service
 	Processes            *runtime.ProcessManager
+	Harnesses            *runtime.HarnessMonitor
 	Probe                store.SQLiteProbeReport
 	AdminUsername        string
 	AdminPassword        string

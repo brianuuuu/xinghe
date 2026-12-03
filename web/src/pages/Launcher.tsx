@@ -228,6 +228,6 @@ export default function Launcher({ projects, snapshot, epoch, refresh, pendingBu
     {banner}
     {tab === 'projects'
       ? <Projects projects={projects} snapshot={snapshot} epoch={epoch} refresh={refresh} />
-      : <Management key={tab} mode={tab} epoch={epoch} refresh={refresh} policy={snapshot.assistant_policy} />}
+      : <Management key={tab} mode={tab} epoch={epoch} refresh={refresh} policy={snapshot.assistant_policy} harnesses={snapshot.harnesses ?? []} />}
   </>
 }

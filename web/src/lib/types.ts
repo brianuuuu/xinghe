@@ -43,7 +43,27 @@ export type Appointment = DocumentHead & {
 export type Member = {
   id: string; name: string; harness: Harness; model: string; quota_pool_id: string
   default_role_id: string; capabilities: string[] | null; can_be_assistant: boolean; enabled: boolean; version: number
-  cli_config: { harness: Harness; model: string; executable: string; args: string[] | null; credential_ref: string }
+  cli_config: { harness: Harness; model: string; reasoning_effort?: string; executable: string; args: string[] | null; credential_ref: string }
+}
+export type ReasoningEffortOption = { effort: string; description?: string }
+export type HarnessModel = {
+  id: string; display_name: string; description?: string
+  default_reasoning_effort?: string; reasoning_efforts: ReasoningEffortOption[] | null
+}
+export type QuotaWindow = {
+  name: string; used_percent: number; remaining_percent: number
+  window_seconds: number; reset_at: string | null
+}
+export type HarnessQuota = {
+  source: 'online' | 'local' | 'api_key' | 'missing' | 'invalid' | 'unsupported' | 'error'
+  account_label: string; plan_type: string; has_credits: boolean; unlimited: boolean
+  credit_balance: string; limit_reached: boolean; windows: QuotaWindow[] | null
+  observed_at: string | null; error: string
+}
+export type HarnessSnapshot = {
+  harness: Harness; cli_version: string; available: boolean
+  models: HarnessModel[] | null; models_source: string; models_error: string
+  quota: HarnessQuota; synced_at: string | null
 }
 export type CLICapabilities = {
   harness: Harness; version: string; native_executable: string; native_args: string[] | null
@@ -177,7 +197,7 @@ export type StateCursor = { service_generation: number; read_at_seq: number }
 export type State = StateCursor & {
   projects: Project[]; tasks: TaskRow[]; drafts: Draft[]; members: Member[]
   roles: Role[]; appointments: Appointment[]; runs: Run[]; assistant_policy: AssistantPolicy
-  decisions: Decision[]; quota_pools: QuotaPool[]
+  decisions: Decision[]; quota_pools: QuotaPool[]; harnesses?: HarnessSnapshot[]
   counts: Partial<Record<BusinessState | 'pending', number>> & { pending_decisions: number }
 }
 export type Event = {

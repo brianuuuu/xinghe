@@ -1,16 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { query, segment } from '../lib/api'
+import { api, query, segment } from '../lib/api'
 import { compareMessages, readWatermark, saveWatermark, unreadMessages } from '../lib/composer'
-import { useGet, useList, type Refresh } from '../lib/hooks'
-import { quotaSummary } from '../lib/quota'
+import { useAction, useGet, useList, type Refresh } from '../lib/hooks'
+import { formatResetCountdown, harnessName, quotaSourceInfo, windowTone } from '../lib/quota'
 import { openTask, workbench, type Route } from '../lib/router'
-import type { AssistantPolicy, Draft, Member, Message, ProjectSummary, QuotaPool, Role, Run, State, Submission, TaskDetail, TaskRow } from '../lib/types'
+import type { AssistantPolicy, Draft, HarnessSnapshot, Member, Message, ProjectSummary, Role, Run, State, Submission, TaskDetail, TaskRow } from '../lib/types'
 import { Badge, Dialog, ErrorBox, initials, label, Markdown, ReadStatus, Refs, RevisionPreview, shortTime } from '../components/common'
 import { PolicyEditorDialog } from '../components/AssistantPolicy'
 import { Composer } from '../components/Composer'
 import { TaskDecisions } from '../components/Decisions'
 import { MoveProject } from '../components/MoveProject'
-import { CalibrationDialog, PoolDetailDrawer } from '../components/QuotaPools'
 import { TaskActions, type TaskAction } from '../components/TaskActions'
 import { FlowDialogs, TaskFlow, type FlowAction } from '../components/TaskFlow'
 import { NewDraftDocument, RunInspectorView, SubmissionDetailView, TaskDocuments, UploadArtifactDialog } from '../components/TaskPanels'
@@ -24,18 +23,17 @@ type PreviewItem =
   | { kind: 'run'; id: string; title: string }
   | { kind: 'appt'; id: string; title: string }
 
-function LeftColumn({ members, roles, runs, pools, policy, activeMember, onSelectMember, onOpenAssistant, onCalibrate, onInspectPool }: {
-  members: Member[]; roles: Role[]; runs: Run[]; pools: QuotaPool[]; policy?: AssistantPolicy
+function LeftColumn({ members, roles, runs, harnesses, policy, activeMember, onSelectMember, onOpenAssistant, onSyncHarnesses, syncing }: {
+  members: Member[]; roles: Role[]; runs: Run[]; harnesses: HarnessSnapshot[]; policy?: AssistantPolicy
   activeMember: string; onSelectMember: (id: string) => void
-  onOpenAssistant: () => void; onCalibrate: (pool: QuotaPool) => void; onInspectPool: (id: string) => void
+  onOpenAssistant: () => void; onSyncHarnesses: () => void; syncing: boolean
 }) {
   const roleMap = useMemo(() => new Map(roles.map(r => [r.id, r.name])), [roles])
   const runningMembers = useMemo(() => new Set(
     runs.filter(r => ['queued', 'starting', 'running'].includes(r.state)).map(r => r.member_id)
   ), [runs])
-  const activePools = useMemo(() => pools.filter(p => !p.archived), [pools])
 
-  return <aside className="col left" aria-label="成员与额度池">
+  return <aside className="col left" aria-label="成员与额度">
     <div className="sec">
       <div className="sec-title">
         <span>成员 · {members.length}</span>
@@ -48,6 +46,7 @@ function LeftColumn({ members, roles, runs, pools, policy, activeMember, onSelec
         const selected = activeMember === member.id
         const dotClass = working ? 'dot run' : member.enabled ? 'dot ok' : 'dot'
         const roleName = roleMap.get(member.default_role_id)
+        const modelText = [member.harness, member.model, member.cli_config.reasoning_effort].filter(Boolean).join(' · ')
         return <div key={member.id} className={isAsst ? 'member-wrap has-asst' : 'member-wrap'}>
           <button type="button"
             className={['member', selected && 'active', !member.enabled && 'is-offline'].filter(Boolean).join(' ')}
@@ -65,7 +64,7 @@ function LeftColumn({ members, roles, runs, pools, policy, activeMember, onSelec
                 <span className={working ? 'm-st-work' : member.enabled ? 'm-st-idle' : 'm-st-off'}>
                   {working ? '工作中' : member.enabled ? '空闲' : '已停用'}
                 </span>
-                <span className="m-model mono">{member.harness} · {member.model}</span>
+                <span className="m-model mono" title={modelText}>{modelText}</span>
               </div>
             </div>
           </button>
@@ -75,24 +74,40 @@ function LeftColumn({ members, roles, runs, pools, policy, activeMember, onSelec
     </div>
 
     <div className="sec">
-      <div className="sec-title"><span>额度池</span></div>
-      {activePools.length === 0 && <p className="muted" style={{ padding: '4px 7px', fontSize: 12 }}>暂无额度池</p>}
-      {activePools.map(pool => {
-        const display = quotaSummary(pool, pool.reserved_estimate)
-        const bound = members.filter(m => m.quota_pool_id === pool.id)
-        return <div className="quota" key={pool.id}>
+      <div className="sec-title">
+        <span>额度</span>
+        <button type="button" className="act" disabled={syncing} onClick={onSyncHarnesses}>{syncing ? '同步中…' : '刷新'}</button>
+      </div>
+      {harnesses.length === 0 && <p className="muted" style={{ padding: '4px 7px', fontSize: 12 }}>等待采集…</p>}
+      {harnesses.map(item => {
+        const src = quotaSourceInfo(item.quota.source)
+        const windows = (item.quota.windows ?? []).slice(0, 4)
+        const bound = members.filter(m => m.harness === item.harness)
+        return <div className="quota" key={item.harness}>
           <div className="q-head">
-            <button type="button" style={{ textAlign: 'left', fontWeight: 600 }} onClick={() => onInspectPool(pool.id)}>{pool.name}</button>
-            <small>{pool.kind === 'window' ? '周期' : '预算'}</small>
+            <span>{harnessName(item.harness)}</span>
+            <small>{item.quota.plan_type ? item.quota.plan_type.toUpperCase() : src.text}</small>
           </div>
-          {display.fraction !== null && <div className="bar">
-            <i className={display.fraction >= 0.9 ? 'err' : display.fraction >= 0.75 ? 'warn' : ''}
-              style={{ width: `${Math.round(display.fraction * 100)}%` }} />
+          {windows.length > 0 ? <div className="q-wins-compact">
+            {windows.map(win => {
+              const tone = windowTone(win.remaining_percent)
+              const countdown = formatResetCountdown(win.reset_at)
+              return <div key={win.name} className="q-win-mini">
+                <div className="q-foot">
+                  <span>{win.name}</span>
+                  <span className="mono">{win.remaining_percent}%</span>
+                </div>
+                <div className="bar">
+                  <i className={tone === 'ok' ? '' : tone} style={{ width: `${Math.max(0, Math.min(100, win.remaining_percent))}%` }} />
+                </div>
+                {countdown && <div className="q-who">{countdown}后重置</div>}
+              </div>
+            })}
+          </div> : <div className="q-foot" style={{ marginTop: 6 }}>
+            <span className="badge" data-state={item.quota.source === 'unsupported' ? 'archived' : src.state}>
+              {item.quota.source === 'unsupported' ? '暂不支持自动采集' : '未知'}
+            </span>
           </div>}
-          <div className="q-foot" style={display.fraction === null ? { marginTop: 6 } : undefined}>
-            <span>{display.text}{pool.reserved_estimate ? ` · 预留 ${pool.reserved_estimate}` : ''}</span>
-            <button type="button" className="q-cal" onClick={() => onCalibrate(pool)}>校准</button>
-          </div>
           {bound.length > 0 && <div className="q-who">{bound.map(m => m.name).join('、')}</div>}
         </div>
       })}
@@ -315,7 +330,7 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
   const draft = useGet<Draft>(route.draft ? `/drafts/${segment(route.draft)}` : '', epoch)
   const taskId = route.task || draft.data?.task_id || ''
   const task = useGet<TaskDetail>(taskId ? `/tasks/${segment(taskId)}` : '', epoch)
-  const pools = useList<QuotaPool>('/quota-pools', epoch)
+  const syncHarnesses = useAction()
 
   const formal = useMemo(() => (tasks.data ?? []).filter((item): item is TaskRow => !('draft_id' in item)), [tasks.data])
   const [left, setLeft] = useState(true)
@@ -329,8 +344,6 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
   const [flowAction, setFlowAction] = useState<{ action: FlowAction; task: TaskDetail }>()
   const [preview, setPreview] = useState<PreviewItem>()
   const [uploadOpen, setUploadOpen] = useState(false)
-  const [calibrating, setCalibrating] = useState<QuotaPool>()
-  const [inspectPool, setInspectPool] = useState('')
   const [asstOpen, setAsstOpen] = useState(false)
   const crumbRef = useRef<HTMLElement>(null)
 
@@ -454,9 +467,14 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
 
     <div className={mainClass}>
       <LeftColumn members={snapshot.members} roles={snapshot.roles} runs={snapshot.runs}
-        pools={pools.data ?? snapshot.quota_pools} policy={policy}
+        harnesses={snapshot.harnesses ?? []} policy={policy}
         activeMember={memberChannel} onSelectMember={id => { setMemberChannel(id); if (id) setCenterTab('feed') }}
-        onOpenAssistant={() => setAsstOpen(true)} onCalibrate={setCalibrating} onInspectPool={setInspectPool} />
+        onOpenAssistant={() => setAsstOpen(true)}
+        syncing={syncHarnesses.busy}
+        onSyncHarnesses={() => void syncHarnesses.run(async () => {
+          await api('/harnesses/refresh', 'POST')
+          refresh()
+        })} />
 
       <section className="center" aria-label="任务协作主区">
         {showTask ? <>
@@ -574,8 +592,6 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
     </Dialog>}
 
     {uploadOpen && <UploadArtifactDialog onClose={() => setUploadOpen(false)} />}
-    {calibrating && <CalibrationDialog pool={calibrating} close={() => setCalibrating(undefined)} done={() => { setCalibrating(undefined); refresh() }} />}
-    {inspectPool && <PoolDetailDrawer id={inspectPool} epoch={epoch} refresh={refresh} close={() => setInspectPool('')} />}
     {asstOpen && policy && <PolicyEditorDialog policy={policy} epoch={epoch} clear={false} close={() => setAsstOpen(false)}
       done={() => { setAsstOpen(false); refresh() }} />}
   </>
