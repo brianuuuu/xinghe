@@ -7,7 +7,8 @@
 ## 1. 本项目架构唯一事实真相文件
 
 - **唯一架构事实真相：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**
-- 架构边界、数据模型、状态与接口契约一律以该文档为准；与历史需求、概要设计、原型示例、占位代码或目录旧注释冲突时，由该文档仲裁。本文件其他工程与审批规范继续有效。
+- 星河定位为 **Harness 之上的透明协同工作台**，聚焦三大核心价值：**友好交互**、**打破黑屏**、**以文件形式交付留痕**（围绕 `① 聊天记录 → ② 生成的 CLI 指令 → ③ 交付说明文件 report.md` 三要素闭环）。
+- 架构边界、数据模型、状态与接口契约一律以 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 为准；与历史需求、旧概要设计、原型示例或旧代码注释冲突时，由该文档仲裁。本文件其他工程与审批规范继续有效。
 
 ---
 
@@ -23,10 +24,10 @@
 
 ### 2.1 示例
 
-- `chore(repo): 删除 old 目录并清理相关配置与文档引用`
-- `feat(star): 实现管理员中心化消息路由拦截`
-- `fix(runtime): 修复 Windows 下 claude.exe 进程树清理遗漏`
-- `docs(design): 补充任务交付清单校验说明`
+- `feat(runtime): 实现 Harness 周期额度与模型思考强度自动采集`
+- `feat(web): 打通原生 CLI 实时过程流与三要素留痕时间线`
+- `fix(runtime): 修复 Windows 下子进程树清理遗漏`
+- `docs(architecture): 精简三要素留痕与工作流转架构说明`
 
 ### 2.2 `type` 与 `scope` 约定
 
@@ -43,10 +44,11 @@
 
 ## 3. Web 界面规范
 
+- **保持当前视觉风格不变**：延续当前已落地的 **VS Code One Dark Pro Darker（深色）+ Light Modern（浅色）** 配色与密度体系（见 `web/src/styles/theme.css` 与 `web/src/styles/workspace.css`）、星河星空登录页、42px 单顶栏（独立展示连接状态、备份/导出、主题切换、当前用户名与登出）及桌面三栏布局基准；后续迭代只做交互与信息架构精简，不推翻现有视觉语言。
 - **强制兼容浅色（Light）与深色（Dark）双模式**：所有背景、面板、文字、边框、状态徽标、代码/Diff 预览与连接线必须同时适配浅色与深色主题，保证两种模式下的对比度与可读性。
-- **语义化主题 Token**：严禁在组件或样式中硬编码仅适用单一主题的颜色值；统一通过语义化 CSS 变量定义浅/深两套主题变量，支持跟随系统 `prefers-color-scheme` 及手动切换主题。
-- **零啰嗦提示文案（自解释交互）**：界面上严禁堆砌额外的提示性、说明性文字（如大段用法引导、功能解释条、防呆说明句）；如果某个功能需要靠啰嗦的提示文字才能让用户看懂，说明界面信息架构或交互设计本身存在问题，必须优先重构界面与交互而非打文字补丁。
-- **保持轻量与布局基准**：前端（`web/`）采用 React + TypeScript（开启 `strict: true`）与原生 CSS 变量/模块化样式，不引入 Ant Design、MUI 等重型 UI 组件库；桌面三栏布局参考 `prototype/workbench.html`。
+- **语义化主题 Token**：严禁在 `web/src/styles/theme.css` 之外硬编码颜色值；统一通过语义化 CSS 变量定义浅/深两套主题变量，支持跟随系统 `prefers-color-scheme` 及手动切换主题。
+- **零啰嗦提示文案（自解释交互）**：界面上严禁堆砌额外的提示性、说明性文字（包括大段用法引导、功能解释条、防呆说明句以及与标签重复或泄露默认账号密码的非必要 `placeholder`）；如果某个功能需要靠提示文字才能看懂，必须优先精简界面与交互而非打文字补丁。
+- **保持轻量技术栈**：前端（`web/`）采用 React + TypeScript（开启 `strict: true`）与原生 CSS 变量/模块化样式，不引入 Ant Design、MUI 等重型 UI 组件库。
 
 ---
 
@@ -69,12 +71,12 @@
 ```text
 xinghe/
 ├── cmd/            # Go 主程序入口（cmd/xinghe）
-├── internal/       # Go 核心业务模块（当前 go 1.26：domain / star / assistant / member / docflow / store / runtime / server）
+├── internal/       # Go 核心业务模块（go 1.26：domain / star / assistant / member / docflow / store / runtime / server）
 ├── web/            # React + TypeScript 桌面 Web 工作台前端（Vite）
-├── templates/      # 角色、任命、任务与评审默认 Markdown 模板
+├── templates/      # 角色与交付默认 Markdown 模板
 ├── scripts/        # 辅助与启停脚本（check-env.ps1、start.bat、stop.bat、xinghe-ctl.ps1）
-├── docs/           # 需求文档、概要设计等项目文档，含唯一架构真相 `ARCHITECTURE.md`
-├── prototype/      # 交互式 HTML 工作台原型
+├── docs/           # 唯一架构真相 `ARCHITECTURE.md` 及历史设计资料
+├── prototype/      # 交互式 HTML 工作台与大厅原型
 ├── .xinghe/        # [gitignored] 本地运行期数据（runtime.sqlite、不可变对象、只读导出、草稿、日志与备份），严禁提交
 ├── AGENTS.md       # 仓库协作与工程规范（本文件）
 ├── CHANGELOG.md    # [待建] 变更日志
@@ -86,8 +88,8 @@ xinghe/
 
 ## 7. 启停脚本
 
-- **Windows 一键启动**：`scripts/start.bat`（调用同目录 `scripts/xinghe-ctl.ps1`；自动编译后端至 `.xinghe/bin/xinghe.exe` 并后台启动 Go 后端与 Vite 前端，默认监听 `http://127.0.0.1:8787` 与 `http://127.0.0.1:8173/`，记录进程身份与日志至 `.xinghe/pids/` 与 `.xinghe/logs/`，支持通过 `XINGHE_ADDR`、`XINGHE_DATA_DIR`、`XINGHE_WEB_PORT`、`XINGHE_GO_BIN` 覆盖默认值；重复执行幂等）。
-- **Windows 一键停止**：`scripts/stop.bat`（调用 `scripts/xinghe-ctl.ps1`；核验 `.xinghe/pids/*.pid` 中记录的 PID、启动时间与可执行路径后按进程树精准停止前端与后端，仅清理 `.pid` 文件，绝不删除 `.xinghe/` 内的数据库与运行期数据；重复执行幂等）。
+- **Windows 一键启动**：`scripts/start.bat`（调用同目录 `scripts/xinghe-ctl.ps1`；自动编译后端至 `.xinghe/bin/xinghe.exe` 并后台启动 Go 后端与 Vite 前端，默认监听 `http://127.0.0.1:8787` 与 `http://127.0.0.1:8173/`，记录进程身份与日志至 `.xinghe/pids/` 与 `.xinghe/logs/`，支持通过 `XINGHE_ADDR`、`XINGHE_DATA_DIR`、`XINGHE_WEB_PORT`、`XINGHE_GO_BIN`、`XINGHE_ADMIN_USER`、`XINGHE_ADMIN_PASSWORD`、`XINGHE_HARNESS_SYNC_INTERVAL` 覆盖默认值；重复执行幂等）。
+- **Windows 一键停止**：`scripts/stop.bat`（调用同目录 `scripts/xinghe-ctl.ps1`；核验 `.xinghe/pids/*.pid` 中记录的 PID、启动时间与可执行路径后按进程树精准停止前端与后端，仅清理 `.pid` 文件，绝不删除 `.xinghe/` 内的数据库与运行期数据；重复执行幂等）。
 
 ---
 
