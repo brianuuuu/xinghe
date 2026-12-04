@@ -161,9 +161,9 @@ function SignedIn({ session, themeButton, onLogout }: {
 
   const readError = error || action.error
   const pendingCount = snapshot?.counts.pending_decisions ?? 0
-  const pendingButton = <button type="button" className={pendingCount ? 'pending-btn' : 'pending-btn empty'} onClick={() => setDecisions(true)}>
+  const pendingButton = pendingCount > 0 ? <button type="button" className="pending-btn" onClick={() => setDecisions(true)}>
     待决策 · {pendingCount}
-  </button>
+  </button> : null
 
   const topRight = <>
     <span className="conn-pill" role="status" title={connection === 'connected' ? '实时连接正常' : connection === 'connecting' ? '正在建立实时连接' : '连接中断，正在重连'}>

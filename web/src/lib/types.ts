@@ -43,7 +43,51 @@ export type Appointment = DocumentHead & {
 export type Member = {
   id: string; name: string; harness: Harness; model: string; quota_pool_id: string
   default_role_id: string; capabilities: string[] | null; can_be_assistant: boolean; enabled: boolean; version: number
-  cli_config: { harness: Harness; model: string; reasoning_effort?: string; executable: string; args: string[] | null; credential_ref: string }
+  cli_config: {
+    harness: Harness; model: string; reasoning_effort?: string; executable: string
+    args: string[] | null; credential_ref: string
+    role_title?: string; role_prompt?: string; is_orchestrator?: boolean
+  }
+}
+export type FlowMode = 'step' | 'auto' | 'auto_commit'
+export type RunTrace = {
+  run_id: string; task_id: string; trigger_message_id?: string; member_id: string
+  harness: Harness; model: string; reasoning_effort?: string
+  role_title?: string; role_prompt?: string
+  command_argv: string[] | null; prompt_text: string; workdir?: string
+  git_diff_stat?: string; git_diff_patch?: string; git_commit_sha?: string
+  report_revision_id?: string; created_at: string; updated_at: string
+}
+export type TaskWorkflow = {
+  task_id: string; flow_mode: FlowMode
+  orchestrator_member_id?: string; worker_member_id?: string; reviewer_member_id?: string
+  max_revisions: number; revision_count: number
+  current_phase: string; status_note?: string; updated_at: string
+}
+export type StreamEntry = {
+  seq: number; stream: 'stdout' | 'stderr'; kind: 'thinking' | 'command' | 'file' | 'tool' | 'message' | 'result' | 'error' | 'log'
+  title: string; detail?: string
+}
+export type TracedRun = Run & {
+  member_name?: string; harness?: Harness; model?: string; reasoning_effort?: string
+  trace?: RunTrace | null; stream_entries?: StreamEntry[] | null
+}
+export type TracedSubmission = Submission & {
+  member_name?: string; report_markdown?: string
+  git_diff_stat?: string; git_diff_patch?: string; git_commit_sha?: string
+}
+export type TracedReview = TaskReviewSummary & {
+  reviewer_name?: string; report_revision_id?: string; report_markdown?: string; created_at?: string
+}
+export type TaskTraces = {
+  task: Task; revision: Revision; workflow?: TaskWorkflow | null
+  children: (TaskRow & { workflow?: TaskWorkflow | null })[]
+  messages: Message[]; runs: TracedRun[]; submissions: TracedSubmission[]; reviews: TracedReview[]
+  read_at_seq: number
+}
+export type ChatDispatchResult = {
+  task_id: string; run_id: string; message_id: string; change_id: string; revision_id: string
+  current_revision: number; spec_revision: number; target_member_id: string; workflow?: TaskWorkflow | null
 }
 export type ReasoningEffortOption = { effort: string; description?: string }
 export type HarnessModel = {
@@ -147,7 +191,7 @@ export type Revision = {
 }
 export type TaskDetail = {
   task_id: string; project_id: string; title: string; business_state: BusinessState; revision_id: string
-  current_revision: number; spec_revision: number; task: Task; revision: Revision; children: TaskRow[]
+  current_revision: number; spec_revision: number; task: Task; revision: Revision; workflow?: TaskWorkflow | null; children: TaskRow[]
   read_at_seq: number; latest_run: Run | null; active_run: Run | null; active_submission: Submission | null
   decisions: Decision[]; reviews: TaskReviewSummary[] | null; readiness: Readiness & { ready: boolean }
 }
@@ -184,6 +228,7 @@ export type Run = {
 }
 export type RunDetail = Run & {
   lease: { task_id: string; run_id: string; member_id: string; epoch: number; service_generation: number; expires_at: string | null } | null
+  trace?: RunTrace | null
   errors: string[]
 }
 export type LogStream = 'all' | 'stdout' | 'stderr'

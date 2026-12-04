@@ -1,74 +1,68 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, query, segment } from '../lib/api'
-import { compareMessages, readWatermark, saveWatermark, unreadMessages } from '../lib/composer'
 import { useAction, useGet, useList, type Refresh } from '../lib/hooks'
 import { formatResetCountdown, harnessName, quotaSourceInfo, windowTone } from '../lib/quota'
 import { openTask, workbench, type Route } from '../lib/router'
-import type { AssistantPolicy, Draft, HarnessSnapshot, Member, Message, ProjectSummary, Role, Run, State, Submission, TaskDetail, TaskRow } from '../lib/types'
-import { Badge, Dialog, ErrorBox, initials, label, Markdown, ReadStatus, Refs, RevisionPreview, shortTime } from '../components/common'
-import { PolicyEditorDialog } from '../components/AssistantPolicy'
+import type {
+  ChatDispatchResult, Draft, FlowMode, HarnessSnapshot, Member, ProjectSummary, Role, Run, State, Submission, TaskDetail, TaskRow,
+} from '../lib/types'
+import { Badge, Dialog, ErrorBox, initials, label, lines, ReadStatus, Refs, shortTime } from '../components/common'
 import { Composer } from '../components/Composer'
-import { TaskDecisions } from '../components/Decisions'
 import { MoveProject } from '../components/MoveProject'
-import { TaskActions, type TaskAction } from '../components/TaskActions'
 import { FlowDialogs, TaskFlow, type FlowAction } from '../components/TaskFlow'
 import { NewDraftDocument, RunInspectorView, SubmissionDetailView, TaskDocuments, UploadArtifactDialog } from '../components/TaskPanels'
-import { TaskEditor } from '../components/TaskEditor'
+import { TraceTimeline } from '../components/TraceTimeline'
 
-const messageKinds = ['assign', 'supplement', 'return', 'cancel', 'inquire_static', 'inquire_wake', 'report', 'help_block', 'deliver']
 type CenterTab = 'feed' | 'board' | 'doc'
-type ArtFilter = 'all' | 'delivery' | 'review' | 'appt' | 'run'
+type ArtFilter = 'all' | 'delivery' | 'review' | 'run'
 type PreviewItem =
   | { kind: 'delivery'; id: string; title: string }
   | { kind: 'run'; id: string; title: string }
-  | { kind: 'appt'; id: string; title: string }
 
-function LeftColumn({ members, roles, runs, harnesses, policy, activeMember, onSelectMember, onOpenAssistant, onSyncHarnesses, syncing }: {
-  members: Member[]; roles: Role[]; runs: Run[]; harnesses: HarnessSnapshot[]; policy?: AssistantPolicy
+function LeftColumn({ members, roles, runs, harnesses, activeMember, onSelectMember, onSyncHarnesses, syncing }: {
+  members: Member[]; roles: Role[]; runs: Run[]; harnesses: HarnessSnapshot[]
   activeMember: string; onSelectMember: (id: string) => void
-  onOpenAssistant: () => void; onSyncHarnesses: () => void; syncing: boolean
+  onSyncHarnesses: () => void; syncing: boolean
 }) {
   const roleMap = useMemo(() => new Map(roles.map(r => [r.id, r.name])), [roles])
   const runningMembers = useMemo(() => new Set(
-    runs.filter(r => ['queued', 'starting', 'running'].includes(r.state)).map(r => r.member_id)
+    runs.filter(r => ['queued', 'starting', 'running'].includes(r.state)).map(r => r.member_id),
   ), [runs])
 
   return <aside className="col left" aria-label="成员与额度">
     <div className="sec">
       <div className="sec-title">
         <span>成员 · {members.length}</span>
-        {policy && !policy.member_id && <button type="button" className="act" onClick={onOpenAssistant}>设助理</button>}
       </div>
       {members.length === 0 && <p className="muted" style={{ padding: '4px 7px', fontSize: 12 }}>暂无成员</p>}
       {members.map(member => {
         const working = runningMembers.has(member.id)
-        const isAsst = policy?.member_id === member.id
+        const isOrch = Boolean(member.cli_config.is_orchestrator)
         const selected = activeMember === member.id
         const dotClass = working ? 'dot run' : member.enabled ? 'dot ok' : 'dot'
-        const roleName = roleMap.get(member.default_role_id)
+        const roleName = member.cli_config.role_title || roleMap.get(member.default_role_id)
         const modelText = [member.harness, member.model, member.cli_config.reasoning_effort].filter(Boolean).join(' · ')
-        return <div key={member.id} className={isAsst ? 'member-wrap has-asst' : 'member-wrap'}>
+        return <div key={member.id} className="member-wrap">
           <button type="button"
             className={['member', selected && 'active', !member.enabled && 'is-offline'].filter(Boolean).join(' ')}
             aria-pressed={selected}
-            title={selected ? '点击取消频道筛选' : `仅查看 ${member.name} 的协作消息`}
+            title={selected ? '点击取消筛选' : `筛选并选定 ${member.name}`}
             onClick={() => onSelectMember(selected ? '' : member.id)}>
             <div className="avatar">{initials(member.name)}</div>
             <span className={dotClass} aria-hidden="true" />
             <div className="m-body">
               <div className="m-top">
                 <span className="m-name">{member.name}</span>
-                {roleName && !isAsst && <span className="role">{roleName}</span>}
+                {isOrch ? <span className="pill brand">总控</span> : roleName && <span className="role">{roleName}</span>}
               </div>
               <div className="m-state-row">
                 <span className={working ? 'm-st-work' : member.enabled ? 'm-st-idle' : 'm-st-off'}>
-                  {working ? '工作中' : member.enabled ? '空闲' : '已停用'}
+                  {working ? '执行中' : member.enabled ? '空闲' : '已停用'}
                 </span>
                 <span className="m-model mono" title={modelText}>{modelText}</span>
               </div>
             </div>
           </button>
-          {isAsst && <button type="button" className="role asst-trigger" onClick={onOpenAssistant}>助理 L1 ▾</button>}
         </div>
       })}
     </div>
@@ -115,98 +109,6 @@ function LeftColumn({ members, roles, runs, harnesses, policy, activeMember, onS
   </aside>
 }
 
-function CollaborationFeed({ task, members, memberFilter, searchQuery, focus, epoch, refresh, onClearMember }: {
-  task: TaskDetail; members: Member[]; memberFilter: string; searchQuery: string
-  focus: string; epoch: number; refresh: Refresh; onClearMember: () => void
-}) {
-  const [kind, setKind] = useState('')
-  const [watermark, setWatermark] = useState(() => readWatermark(localStorage, task.task_id))
-  const [jump, setJump] = useState('')
-  const path = `/tasks/${segment(task.task_id)}/messages`
-  const term = searchQuery.trim()
-  const hasFilter = Boolean(kind || memberFilter || term)
-  const unfiltered = useList<Message>(path, epoch)
-  const filtered = useList<Message>(hasFilter ? query(path, { kind, member_id: memberFilter, q: term }) : '', epoch)
-  const messages = hasFilter ? filtered : unfiltered
-  const rows = useMemo(() => [...(messages.data ?? [])].sort(compareMessages), [messages.data])
-  const unread = useMemo(() => unreadMessages(unfiltered.data ?? [], watermark), [unfiltered.data, watermark])
-  const memberMap = useMemo(() => new Map(members.map(m => [m.id, m.name])), [members])
-
-  useEffect(() => {
-    if (!jump || hasFilter) return
-    const target = document.getElementById(`message-${jump}`)
-    const latest = unfiltered.data && [...unfiltered.data].sort(compareMessages).at(-1)
-    if (!target || !latest) return
-    target.focus({ preventScroll: true })
-    target.scrollIntoView({ block: 'start' })
-    setWatermark(saveWatermark(localStorage, task.task_id, latest))
-    setJump('')
-  }, [jump, hasFilter, task.task_id, unfiltered.data])
-
-  return <>
-    <div className="view">
-      <div className="feed">
-        <div className="feed-toolbar">
-          <select aria-label="消息类型" value={kind} onChange={event => setKind(event.target.value)}>
-            <option value="">全部类型</option>
-            {messageKinds.map(item => <option key={item} value={item}>{label(item)}</option>)}
-          </select>
-          {term && <span className="pill brand">搜索：{term}</span>}
-          <div className="spacer" />
-          {unread.count > 0 && <button type="button" className="btn sm ghost" onClick={() => {
-            setJump(unread.first ?? '')
-            setKind('')
-            onClearMember()
-          }}>标为已读 · {unread.count}</button>}
-        </div>
-
-        <TaskDecisions key={focus} task={task} focus={focus} epoch={epoch} refresh={refresh} />
-        <ReadStatus {...messages} />
-        {!messages.loading && rows.length === 0 && <div className="empty-state">暂无协作消息</div>}
-
-        {rows.map(message => {
-          const isAdmin = message.sender_type === 'admin'
-          const senderName = isAdmin ? '管理员' : (memberMap.get(message.sender_id) || message.sender_id)
-          const targetName = message.target_id ? (memberMap.get(message.target_id) || message.target_id) : ''
-          const tag = message.directive || message.report || ''
-          if (isAdmin) {
-            return <article key={message.id} className="msg me" id={`message-${message.id}`} tabIndex={-1}>
-              <div className="me-wrap">
-                <div className="bubble">
-                  {message.body ? <Markdown source={message.body} /> : <span className="muted">{tag ? label(tag) : '已发送'}</span>}
-                  {Boolean(message.refs?.length) && <div style={{ marginTop: 6 }}><Refs list={message.refs} /></div>}
-                </div>
-                <div className="me-meta">
-                  {tag && <Badge state={tag} />}
-                  {targetName && <span>→ {targetName}</span>}
-                  <time dateTime={message.created_at}>{shortTime(message.created_at)}</time>
-                </div>
-              </div>
-            </article>
-          }
-          return <article key={message.id} className="msg" id={`message-${message.id}`} tabIndex={-1}>
-            <div className="avatar">{initials(senderName)}</div>
-            <div className="msg-body">
-              <div className="msg-head">
-                <b>{senderName}</b>
-                {tag && <Badge state={tag} />}
-                <time dateTime={message.created_at}>{shortTime(message.created_at)}</time>
-              </div>
-              <div className="bubble">
-                {message.body && <Markdown source={message.body} />}
-                {Boolean(message.refs?.length) && <div style={{ marginTop: 6 }}><Refs list={message.refs} /></div>}
-              </div>
-            </div>
-          </article>
-        })}
-      </div>
-    </div>
-    {unread.count > 0 && !hasFilter && <button type="button" className="unread-jump" onClick={() => setJump(unread.first ?? '')}>
-      ↓ {unread.count} 条未读消息
-    </button>}
-  </>
-}
-
 function RightColumn({ task, members, searchQuery, epoch, archived, onOpenPreview, onUpload, onDecompose, onGotoBoard }: {
   task: TaskDetail; members: Member[]; searchQuery: string; epoch: number; archived: boolean
   onOpenPreview: (item: PreviewItem) => void; onUpload: () => void; onDecompose: () => void; onGotoBoard: () => void
@@ -223,38 +125,30 @@ function RightColumn({ task, members, searchQuery, epoch, archived, onOpenPrevie
     for (const sub of subs) {
       const who = memberMap.get(sub.member_id) || sub.member_id
       list.push({
-        key: `sub:${sub.id}`, kind: 'delivery', ico: '交付',
-        name: `${sub.id}${sub.id === task.active_submission?.id ? ' · 当前' : ''}`,
-        meta: `${who} · ${label(sub.outcome)} · v${sub.spec_revision}`,
-        onClick: () => onOpenPreview({ kind: 'delivery', id: sub.id, title: `交付 · ${sub.id}` }),
+        key: `sub:${sub.id}`, kind: 'delivery', ico: 'MD',
+        name: `report.md${sub.id === task.active_submission?.id ? ' · 当前' : ''}`,
+        meta: `${who} · ${label(sub.outcome)} · ${shortTime(sub.created_at)}`,
+        onClick: () => onOpenPreview({ kind: 'delivery', id: sub.id, title: `交付说明 · ${sub.id}` }),
       })
     }
     for (const rev of task.reviews ?? []) {
       const who = memberMap.get(rev.reviewer_id) || rev.reviewer_id
       list.push({
-        key: `rev:${rev.review_task_id}`, kind: 'review', ico: '评审',
+        key: `rev:${rev.review_task_id}`, kind: 'review', ico: '审',
         name: `评审 · ${who}`,
-        meta: `${label(rev.business_state)} · ${rev.valid ? '有效' : '待有效评审'}`,
+        meta: label(rev.business_state),
         href: workbench(task.project_id, rev.review_task_id),
         onClick: () => {},
-      })
-    }
-    if (task.task.appointment_revision_id) {
-      list.push({
-        key: `appt:${task.task.appointment_revision_id}`, kind: 'appt', ico: '任命',
-        name: '固定任命快照',
-        meta: task.task.appointment_revision_id,
-        onClick: () => onOpenPreview({ kind: 'appt', id: task.task.appointment_revision_id, title: '固定任命' }),
       })
     }
     const runRows = [...(runs.data ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at))
     for (const run of runRows) {
       const who = memberMap.get(run.member_id) || run.member_id
       list.push({
-        key: `run:${run.id}`, kind: 'run', ico: '运行',
-        name: `${run.id}`,
+        key: `run:${run.id}`, kind: 'run', ico: 'CLI',
+        name: run.id,
         meta: `${who} · ${label(run.state)} · ${shortTime(run.created_at)}`,
-        onClick: () => onOpenPreview({ kind: 'run', id: run.id, title: `运行 · ${run.id}` }),
+        onClick: () => onOpenPreview({ kind: 'run', id: run.id, title: `CLI 运行 · ${run.id}` }),
       })
     }
     return list.filter(item => (filter === 'all' || item.kind === filter)
@@ -262,25 +156,48 @@ function RightColumn({ task, members, searchQuery, epoch, archived, onOpenPrevie
   }, [submissions.data, runs.data, task, memberMap, filter, term, onOpenPreview])
 
   const writable = !archived && !['accepted', 'cancelled'].includes(task.business_state)
+  const doneSteps = task.children.filter(c => c.business_state === 'accepted').length
 
-  return <aside className="col right" aria-label="产物与子任务">
+  return <aside className="col right" aria-label="步骤与交付留痕">
+    <div className="r-subtasks" style={{ borderTop: 0, borderBottom: '1px solid var(--sep)', maxHeight: '42%' }}>
+      <div className="sec-title">
+        <span>步骤 · {doneSteps}/{task.children.length}</span>
+        <span className="act-row">
+          {writable && <button type="button" className="act" onClick={onDecompose}>＋ 拆解</button>}
+          <button type="button" className="act" onClick={onGotoBoard}>步骤流</button>
+        </span>
+      </div>
+      {task.children.length === 0 && <p className="muted" style={{ padding: '4px 7px', fontSize: 12 }}>暂无拆解步骤</p>}
+      {task.children.map(child => {
+        const ico = child.business_state === 'accepted' ? { sym: '✓', cls: 'st-ico ok' }
+          : child.business_state === 'cancelled' ? { sym: '×', cls: 'st-ico' }
+          : ['needs_revision', 'awaiting_acceptance'].includes(child.business_state) ? { sym: '!', cls: 'st-ico warn' }
+          : { sym: '●', cls: 'st-ico run' }
+        return <a key={child.task_id} className="st" href={workbench(child.project_id, child.task_id)}>
+          <span className={ico.cls}>{ico.sym}</span>
+          <span className="st-name">{child.title}</span>
+          <span className="st-who">{memberMap.get(child.owner_member_id) || '待派'}</span>
+        </a>
+      })}
+    </div>
+
     <div className="r-arts">
       <div className="r-head">
         <div className="row">
-          <b>产物</b>
+          <b>交付留痕</b>
           <div className="line">
             <small>{items.length}</small>
-            <button type="button" className="btn ghost sm" style={{ height: 20, padding: '0 5px', fontSize: 11 }} onClick={onUpload}>＋ 上传</button>
+            <button type="button" className="btn ghost sm" style={{ height: 20, padding: '0 5px', fontSize: 11 }} onClick={onUpload}>＋ 附件</button>
           </div>
         </div>
         <div className="ftabs">
-          {([['all', '全部'], ['delivery', '交付'], ['review', '评审'], ['appt', '任命'], ['run', '运行']] as const).map(([id, text]) =>
+          {([['all', '全部'], ['delivery', 'report.md'], ['review', '评审'], ['run', 'CLI']] as const).map(([id, text]) =>
             <button type="button" key={id} className={filter === id ? 'on' : ''} onClick={() => setFilter(id)}>{text}</button>)}
         </div>
       </div>
       <div className="alist">
         <ReadStatus {...submissions} /><ReadStatus {...runs} />
-        {!submissions.loading && !runs.loading && items.length === 0 && <p className="muted" style={{ padding: '12px 8px', fontSize: 12 }}>暂无产物</p>}
+        {!submissions.loading && !runs.loading && items.length === 0 && <p className="muted" style={{ padding: '12px 8px', fontSize: 12 }}>暂无交付文件</p>}
         {items.map(item => item.href ? (
           <a key={item.key} className="aitem" href={item.href}>
             <span className="aico">{item.ico}</span>
@@ -294,29 +211,57 @@ function RightColumn({ task, members, searchQuery, epoch, archived, onOpenPrevie
         ))}
       </div>
     </div>
-
-    <div className="r-subtasks">
-      <div className="sec-title">
-        <span>子任务 · {task.children.length}</span>
-        <span className="act-row">
-          {writable && <button type="button" className="act" onClick={onDecompose}>＋ 拆解</button>}
-          <button type="button" className="act" onClick={onGotoBoard}>任务流</button>
-        </span>
-      </div>
-      {task.children.length === 0 && <p className="muted" style={{ padding: '4px 7px', fontSize: 12 }}>暂无子任务</p>}
-      {task.children.map(child => {
-        const ico = child.business_state === 'accepted' ? { sym: '✓', cls: 'st-ico ok' }
-          : child.business_state === 'cancelled' ? { sym: '×', cls: 'st-ico' }
-          : ['needs_revision', 'awaiting_acceptance'].includes(child.business_state) ? { sym: '!', cls: 'st-ico warn' }
-          : { sym: '●', cls: 'st-ico run' }
-        return <a key={child.task_id} className="st" href={workbench(child.project_id, child.task_id)}>
-          <span className={ico.cls}>{ico.sym}</span>
-          <span className="st-name">{child.title}</span>
-          <span className="st-who">{memberMap.get(child.owner_member_id) || '未分配'}</span>
-        </a>
-      })}
-    </div>
   </aside>
+}
+
+function QuickNewTaskModal({ projectId, members, onClose, onStarted }: {
+  projectId: string; members: Member[]; onClose: () => void; onStarted: (taskId: string) => void
+}) {
+  const enabled = useMemo(() => members.filter(m => m.enabled), [members])
+  const [body, setBody] = useState('')
+  const [target, setTarget] = useState(() => enabled.find(m => m.cli_config.is_orchestrator)?.id ?? enabled[0]?.id ?? '')
+  const [flowMode, setFlowMode] = useState<FlowMode>('step')
+  const [planSteps, setPlanSteps] = useState(false)
+  const [scope, setScope] = useState('')
+  const action = useAction()
+
+  return <Dialog title="新建任务" onClose={onClose} wide>
+    <form onSubmit={e => {
+      e.preventDefault()
+      if (!body.trim() || !target) return
+      void action.run(async () => {
+        const res = await api<ChatDispatchResult>(`/projects/${segment(projectId)}/chat`, 'POST', {
+          body: body.trim(), target_member_id: target, flow_mode: flowMode, plan_steps: planSteps, file_scope: lines(scope),
+        })
+        onStarted(res.task_id)
+      })
+    }}>
+      <fieldset disabled={action.busy}>
+        <label>发给成员<select value={target} onChange={e => setTarget(e.target.value)} required>
+          {enabled.length === 0 && <option value="">无可用成员</option>}
+          {enabled.map(m => <option key={m.id} value={m.id}>{m.name}{m.cli_config.is_orchestrator ? ' (总控)' : ''}</option>)}
+        </select></label>
+        <label>任务内容<textarea rows={4} value={body} onChange={e => setBody(e.target.value)} required autoFocus /></label>
+        <div className="line">
+          <select className="flow-pill-select" value={flowMode} onChange={e => setFlowMode(e.target.value as FlowMode)}>
+            <option value="step">单步确认</option>
+            <option value="auto">自动流转</option>
+            <option value="auto_commit">自动+提交</option>
+          </select>
+          <label className="check"><input type="checkbox" checked={planSteps} onChange={e => setPlanSteps(e.target.checked)} /><span>拆解步骤</span></label>
+        </div>
+        <details>
+          <summary>高级选项</summary>
+          <label>文件范围（每行一个）<textarea rows={2} value={scope} onChange={e => setScope(e.target.value)} /></label>
+        </details>
+        <ErrorBox error={action.error} />
+        <div className="form-actions">
+          <button type="button" className="btn ghost" onClick={onClose}>取消</button>
+          <button className="btn primary" disabled={action.busy || !body.trim() || !target}>{action.busy ? '下发中…' : '发送并执行'}</button>
+        </div>
+      </fieldset>
+    </form>
+  </Dialog>
 }
 
 export default function Workbench({ route, projects, snapshot, epoch, refresh, pendingButton, topRight, banner }: {
@@ -326,11 +271,11 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
   const projectId = route.project || 'P-inbox'
   const project = projects.data?.find(item => item.id === projectId)
   const tasks = useList<TaskRow | Draft>(query('/tasks', { project_id: projectId }), epoch)
-  const drafts = useList<Draft>(query('/drafts', { project_id: projectId, status: 'editing' }), epoch)
   const draft = useGet<Draft>(route.draft ? `/drafts/${segment(route.draft)}` : '', epoch)
   const taskId = route.task || draft.data?.task_id || ''
   const task = useGet<TaskDetail>(taskId ? `/tasks/${segment(taskId)}` : '', epoch)
   const syncHarnesses = useAction()
+  const quickAction = useAction()
 
   const formal = useMemo(() => (tasks.data ?? []).filter((item): item is TaskRow => !('draft_id' in item)), [tasks.data])
   const [left, setLeft] = useState(true)
@@ -340,11 +285,9 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
   const [globalSearch, setGlobalSearch] = useState('')
   const [openPop, setOpenPop] = useState<'proj' | 'task' | null>(null)
   const [newTask, setNewTask] = useState(false)
-  const [taskAction, setTaskAction] = useState<{ action: TaskAction; task: TaskDetail }>()
   const [flowAction, setFlowAction] = useState<{ action: FlowAction; task: TaskDetail }>()
   const [preview, setPreview] = useState<PreviewItem>()
   const [uploadOpen, setUploadOpen] = useState(false)
-  const [asstOpen, setAsstOpen] = useState(false)
   const crumbRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -370,6 +313,7 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
   const showTask = !mismatch && (!route.draft || editDraft) ? task.data : undefined
   const standaloneDraft = !mismatch && !taskId ? editDraft : undefined
   const archived = Boolean(project?.archived)
+  const hasWorkdir = Boolean(project?.binding)
   const blocked = Boolean(showTask && (showTask.task.clarification_pending || showTask.task.block_reason))
   const memberName = memberChannel ? (snapshot.members.find(m => m.id === memberChannel)?.name || memberChannel) : ''
   const sortedProjects = useMemo(() =>
@@ -377,7 +321,7 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
     [projects.data])
 
   const mainClass = ['main', !left && 'hide-left', !right && 'hide-right'].filter(Boolean).join(' ')
-  const policy = snapshot.assistant_policy
+  const canApprove = Boolean(showTask && !archived && showTask.active_submission && ['submitted', 'reviewing', 'awaiting_acceptance'].includes(showTask.business_state))
 
   return <>
     <header className="topbar">
@@ -417,32 +361,16 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
               <button type="button" className="btn sm primary" disabled={!project || archived}
                 onClick={() => { setOpenPop(null); setNewTask(true) }}>＋ 新建</button>
             </div>
-            {formal.length === 0 && !drafts.data?.length && <p className="muted" style={{ padding: '8px 6px', fontSize: 12 }}>暂无任务或草稿</p>}
-            {formal.length > 0 && <>
-              <div className="pop-lbl">正式任务 · {formal.length}</div>
-              {formal.map(item => <a key={item.task_id}
-                className={item.task_id === taskId && !route.draft ? 'pop-opt on' : 'pop-opt'}
-                href={workbench(projectId, item.task_id)} onClick={() => setOpenPop(null)}>
-                <div className="p-main">
-                  <b>{item.title}</b>
-                  <small className="mono">{item.task_id} · v{item.spec_revision}</small>
-                </div>
-                <Badge state={item.business_state} />
-              </a>)}
-            </>}
-            {Boolean(drafts.data?.length) && <>
-              <div className="pop-sep" />
-              <div className="pop-lbl">编辑中草稿 · {drafts.data?.length}</div>
-              {drafts.data?.map(item => <a key={item.draft_id}
-                className={item.draft_id === route.draft ? 'pop-opt on' : 'pop-opt'}
-                href={workbench(projectId, item.task_id, item.draft_id)} onClick={() => setOpenPop(null)}>
-                <div className="p-main">
-                  <b>{item.draft_json.title || '未命名草稿'}</b>
-                  <small className="mono">{item.draft_id} · v{item.version}</small>
-                </div>
-                <Badge state="editing" />
-              </a>)}
-            </>}
+            {formal.length === 0 && <p className="muted" style={{ padding: '8px 6px', fontSize: 12 }}>暂无任务</p>}
+            {formal.map(item => <a key={item.task_id}
+              className={item.task_id === taskId && !route.draft ? 'pop-opt on' : 'pop-opt'}
+              href={workbench(projectId, item.task_id)} onClick={() => setOpenPop(null)}>
+              <div className="p-main">
+                <b>{item.title}</b>
+                <small className="mono">{item.task_id}</small>
+              </div>
+              <Badge state={item.business_state} />
+            </a>)}
           </div>}
         </div>
       </nav>
@@ -451,7 +379,7 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
       <div className="spacer" />
       <div className="top-search">
         <span aria-hidden="true">⌕</span>
-        <input type="search" aria-label="搜索消息与产物" placeholder="搜索消息、产物…" value={globalSearch} onChange={e => setGlobalSearch(e.target.value)} />
+        <input type="search" aria-label="搜索消息与交付" placeholder="搜索消息、交付…" value={globalSearch} onChange={e => setGlobalSearch(e.target.value)} />
       </div>
       <button type="button" className="btn sm" disabled={!project || archived} onClick={() => setNewTask(true)}>＋ 新建</button>
       {topRight}
@@ -460,39 +388,35 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
     </header>
 
     {banner}
-    {(tasks.error || drafts.error) && <div className="global-banner stack">
-      <ErrorBox error={tasks.error} retry={tasks.retry} />
-      <ErrorBox error={drafts.error} retry={drafts.retry} />
-    </div>}
+    {tasks.error && <div className="global-banner stack"><ErrorBox error={tasks.error} retry={tasks.retry} /></div>}
 
     <div className={mainClass}>
       <LeftColumn members={snapshot.members} roles={snapshot.roles} runs={snapshot.runs}
-        harnesses={snapshot.harnesses ?? []} policy={policy}
+        harnesses={snapshot.harnesses ?? []}
         activeMember={memberChannel} onSelectMember={id => { setMemberChannel(id); if (id) setCenterTab('feed') }}
-        onOpenAssistant={() => setAsstOpen(true)}
         syncing={syncHarnesses.busy}
         onSyncHarnesses={() => void syncHarnesses.run(async () => {
           await api('/harnesses/refresh', 'POST')
           refresh()
         })} />
 
-      <section className="center" aria-label="任务协作主区">
+      <section className="center" aria-label="三要素协作主区">
         {showTask ? <>
           <div className="c-head">
             <div className="c-title">
               <span className="t-label"># {showTask.title}</span>
               <span className="c-meta mono">{showTask.task_id}</span>
-              <span className="c-meta">· {showTask.children.length} 子任务</span>
-              <Badge state={showTask.business_state} />
+              <Badge state={showTask.active_run ? showTask.active_run.state : showTask.business_state} />
               {blocked && <Badge state="blocked" />}
-              {memberChannel && <button type="button" className="filter-tag" title="清除成员筛选" onClick={() => setMemberChannel('')}>
+              {showTask.workflow?.status_note && <span className="pill gray">{showTask.workflow.status_note}</span>}
+              {memberChannel && <button type="button" className="filter-tag" onClick={() => setMemberChannel('')}>
                 {memberName} ×
               </button>}
             </div>
             <div className="spacer" />
             <nav className="c-tabs" role="tablist" aria-label="工作台视图">
-              <button type="button" role="tab" aria-selected={centerTab === 'feed'} className={centerTab === 'feed' ? 'on' : ''} onClick={() => setCenterTab('feed')}>协作交互</button>
-              <button type="button" role="tab" aria-selected={centerTab === 'board'} className={centerTab === 'board' ? 'on' : ''} onClick={() => setCenterTab('board')}>任务流</button>
+              <button type="button" role="tab" aria-selected={centerTab === 'feed'} className={centerTab === 'feed' ? 'on' : ''} onClick={() => setCenterTab('feed')}>协作留痕</button>
+              <button type="button" role="tab" aria-selected={centerTab === 'board'} className={centerTab === 'board' ? 'on' : ''} onClick={() => setCenterTab('board')}>步骤流</button>
               <button type="button" role="tab" aria-selected={centerTab === 'doc'} className={centerTab === 'doc' ? 'on' : ''} onClick={() => setCenterTab('doc')}>任务文档</button>
             </nav>
           </div>
@@ -501,29 +425,65 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
             {showTask.task.parent_task_id
               ? <a className="btn sm ghost" href={workbench(showTask.project_id, showTask.task.parent_task_id)}>↑ 父任务</a>
               : <MoveProject item={showTask} projects={projects.data ?? []} onMoved={id => { refresh(); openTask(id, showTask.task_id) }} compact />}
-            {!archived && <TaskActions task={showTask} epoch={epoch} tasks={formal} refresh={refresh} dialog={taskAction} select={setTaskAction} />}
+
+            {!archived && <select className="flow-pill-select" aria-label="工作流转节奏"
+              value={showTask.workflow?.flow_mode ?? 'step'}
+              disabled={quickAction.busy}
+              onChange={e => {
+                const next = e.target.value as FlowMode
+                void quickAction.run(async () => {
+                  await api(`/tasks/${segment(showTask.task_id)}/workflow`, 'PATCH', { flow_mode: next })
+                  refresh()
+                })
+              }}>
+              <option value="step">单步确认</option>
+              <option value="auto">自动流转</option>
+              <option value="auto_commit">自动+提交</option>
+            </select>}
+
+            {canApprove && <>
+              <button type="button" className="btn sm primary" disabled={quickAction.busy}
+                onClick={() => void quickAction.run(async () => {
+                  await api(`/tasks/${segment(showTask.task_id)}/approve`, 'POST', { commit: false })
+                  refresh()
+                })}>✓ 通过</button>
+              {hasWorkdir && <button type="button" className="btn sm" disabled={quickAction.busy}
+                onClick={() => void quickAction.run(async () => {
+                  await api(`/tasks/${segment(showTask.task_id)}/approve`, 'POST', { commit: true })
+                  refresh()
+                })}>✓ 通过并提交</button>}
+              <button type="button" className="btn sm" disabled={quickAction.busy}
+                onClick={() => void quickAction.run(async () => {
+                  await api(`/tasks/${segment(showTask.task_id)}/send-review`, 'POST', {})
+                  refresh()
+                })}>送审</button>
+            </>}
+
+            {showTask.active_run && <button type="button" className="btn sm danger" disabled={quickAction.busy}
+              onClick={() => void quickAction.run(async () => {
+                await api(`/runs/${segment(showTask.active_run!.id)}/stop`, 'POST', { reason: '用户手动停止' })
+                refresh()
+              })}>■ 停止运行</button>}
+
             {!archived && showTask.readiness.summarizable && <button type="button" className="btn sm primary"
               onClick={() => setFlowAction({ action: 'summarize', task: showTask })}>汇总提交</button>}
-            {showTask.active_run && <Badge state={showTask.active_run.state} />}
-            {showTask.readiness.reasons.filter(r => r !== 'terminal' && r !== 'blocked').length > 0 && <span className="c-meta">
-              {showTask.readiness.reasons.filter(r => r !== 'terminal' && r !== 'blocked').map(label).join(' · ')}
-            </span>}
+
+            <ErrorBox error={quickAction.error} />
           </div>
 
           {blocked && <div style={{ padding: '6px 16px 0' }}>
             <div className="warning">
-              <strong>{showTask.task.block_reason || '等待澄清'}</strong>
+              <strong>{showTask.task.block_reason || '需介入'}</strong>
               <Refs list={showTask.task.block_evidence_refs} />
             </div>
           </div>}
 
           {centerTab === 'feed' && <>
-            <CollaborationFeed key={showTask.task_id} task={showTask} members={snapshot.members}
-              memberFilter={memberChannel} searchQuery={globalSearch} focus={route.decision}
-              epoch={epoch} refresh={refresh} onClearMember={() => setMemberChannel('')} />
-            <Composer key={showTask.task_id} task={showTask} tasks={formal} members={snapshot.members}
-              epoch={epoch} policy={policy} archived={archived} refresh={refresh}
-              onCommand={cmd => cmd === 'decompose' ? setFlowAction({ action: cmd, task: showTask }) : setTaskAction({ action: cmd, task: showTask })} />
+            <TraceTimeline key={showTask.task_id} task={showTask} members={snapshot.members}
+              memberFilter={memberChannel} searchQuery={globalSearch} hasWorkdir={hasWorkdir}
+              archived={archived} epoch={epoch} refresh={refresh} />
+            <Composer key={showTask.task_id} task={showTask} members={snapshot.members}
+              preferredMember={memberChannel} epoch={epoch} archived={archived} refresh={refresh} />
           </>}
 
           {centerTab === 'board' && <TaskFlow task={showTask} epoch={epoch} archived={archived} select={setFlowAction} />}
@@ -533,7 +493,7 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
               draft={editDraft} archived={archived} onDone={() => { if (editDraft) openTask(showTask.project_id, showTask.task_id) }} />
           </div>}
 
-          <FlowDialogs dialog={flowAction} epoch={epoch} assistant={Boolean(policy?.member_id)} close={() => setFlowAction(undefined)} refresh={refresh} />
+          <FlowDialogs dialog={flowAction} epoch={epoch} assistant={Boolean(snapshot.assistant_policy?.member_id)} close={() => setFlowAction(undefined)} refresh={refresh} />
         </> : standaloneDraft ? <>
           <div className="c-head">
             <div className="c-title">
@@ -542,9 +502,7 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
               <Badge state="editing" />
             </div>
             <div className="spacer" />
-            {standaloneDraft.draft_json.parent_task_id
-              ? <a className="btn sm ghost" href={workbench(projectId, standaloneDraft.draft_json.parent_task_id)}>↑ 父任务</a>
-              : <MoveProject item={standaloneDraft} projects={projects.data ?? []} onMoved={id => { refresh(); openTask(id, '', standaloneDraft.draft_id) }} compact />}
+            <MoveProject item={standaloneDraft} projects={projects.data ?? []} onMoved={id => { refresh(); openTask(id, '', standaloneDraft.draft_id) }} compact />
           </div>
           <div className="view">
             <div className="doc">
@@ -556,8 +514,7 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
         </> : <div className="view">
           <div className="doc">
             <ReadStatus {...task} /><ReadStatus {...draft} />
-            {mismatch && <ErrorBox error="任务或草稿不属于当前项目（invalid_request）" />}
-            {draft.data && !editDraft && <ErrorBox error="草稿已发布或丢弃（invalid_transition）" />}
+            {mismatch && <ErrorBox error="任务不属于当前项目（invalid_request）" />}
             {!taskId && !route.draft && <div className="empty-card">
               <span>{formal.length > 0 ? '未选择任务' : '暂无任务'}</span>
               <div className="actions">
@@ -573,26 +530,21 @@ export default function Workbench({ route, projects, snapshot, epoch, refresh, p
         epoch={epoch} archived={archived} onOpenPreview={setPreview} onUpload={() => setUploadOpen(true)}
         onDecompose={() => setFlowAction({ action: 'decompose', task: showTask })}
         onGotoBoard={() => setCenterTab('board')} />
-        : <aside className="col right" aria-label="产物与子任务">
-          <div className="r-head"><div className="row"><b>产物</b><small>0</small></div></div>
-          <p className="muted" style={{ padding: '12px 12px', fontSize: 12 }}>暂无产物</p>
+        : <aside className="col right" aria-label="步骤与交付留痕">
+          <div className="r-head"><div className="row"><b>交付留痕</b><small>0</small></div></div>
+          <p className="muted" style={{ padding: '12px 12px', fontSize: 12 }}>暂无交付</p>
         </aside>}
     </div>
 
-    {newTask && <Dialog title="新建任务" onClose={() => setNewTask(false)} wide>
-      <TaskEditor project={projectId} epoch={epoch} refresh={refresh}
-        onSaved={id => { setNewTask(false); openTask(projectId, '', id) }}
-        onPublish={id => { setNewTask(false); openTask(projectId, id) }} />
-    </Dialog>}
+    {newTask && <QuickNewTaskModal projectId={projectId} members={snapshot.members}
+      onClose={() => setNewTask(false)}
+      onStarted={id => { setNewTask(false); refresh(); openTask(projectId, id) }} />}
 
     {preview && <Dialog title={preview.title} onClose={() => setPreview(undefined)} drawer>
       {preview.kind === 'delivery' && <SubmissionDetailView id={preview.id} activeId={showTask?.active_submission?.id} epoch={epoch} />}
       {preview.kind === 'run' && <RunInspectorView id={preview.id} epoch={epoch} refresh={refresh} />}
-      {preview.kind === 'appt' && <><code className="muted">{preview.id}</code><RevisionPreview id={preview.id} /></>}
     </Dialog>}
 
     {uploadOpen && <UploadArtifactDialog onClose={() => setUploadOpen(false)} />}
-    {asstOpen && policy && <PolicyEditorDialog policy={policy} epoch={epoch} clear={false} close={() => setAsstOpen(false)}
-      done={() => { setAsstOpen(false); refresh() }} />}
   </>
 }

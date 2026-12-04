@@ -6,17 +6,19 @@ import { renderMarkdown } from '../lib/sanitize'
 import type { FixedRef } from '../lib/types'
 
 const labels: Record<string, string> = {
-  published: '已发布', submitted: '已交付', reviewing: '评审中', needs_revision: '待返工',
-  awaiting_acceptance: '待验收', accepted: '已验收', cancelled: '已取消', blocked: '已阻塞',
-  unknown: '待核验', queued: '排队中', starting: '启动中', running: '运行中', stopping: '停止中',
-  exited: '已退出', failed: '失败', completed: '已完成', editing: '草稿', discarded: '已丢弃',
+  published: '待开始', submitted: '待确认', reviewing: '审核中', needs_revision: '需介入',
+  awaiting_acceptance: '待确认', accepted: '已完成', cancelled: '已取消', blocked: '需介入',
+  unknown: '需介入', queued: '排队中', starting: '启动中', running: '执行中', stopping: '停止中',
+  exited: '已完成', failed: '失败', completed: '已完成', editing: '草稿', discarded: '已丢弃',
   verified: '已验证', ready: '就绪', archived: '已归档', enabled: '已启用', disabled: '已停用',
-  assign: '分配', inquire_static: '静态询问', inquire_wake: '唤醒询问', supplement: '补充', return: '退回',
-  cancel: '取消', deliver: '交付', report: '进展', help_block: '阻塞', accept: '验收',
-  missing: '缺失', degraded: '降级', terminal: '任务已结束', active_run: '存在活动运行', dependency_pending: '等待前置任务',
+  assign: '执行', inquire_static: '询问', inquire_wake: '唤醒', supplement: '追问', return: '退回',
+  cancel: '取消', deliver: '交付', report: '进展', help_block: '阻塞', accept: '通过',
+  step: '单步确认', auto: '自动流转', auto_commit: '自动+提交',
+  planning: '拆解中', executing: '执行中', needs_attention: '需介入', idle: '等待中',
+  missing: '缺失', degraded: '降级', terminal: '任务已结束', active_run: '执行中', dependency_pending: '等待前置步骤',
   pending_confirm: '待确认', confirmed: '已确认', rejected: '已拒绝', stale: '基线已变更',
   estimate: '估算', calibration: '校准', current_target: '当前交付', historical_target: '历史交付', invalid_review: '待有效评审',
-  children_pending: '子任务待验收', admin_only: '管理员节点', fixed_inputs_required: '缺少固定输入',
+  children_pending: '子步骤待完成', admin_only: '管理员节点', fixed_inputs_required: '缺少固定输入',
 }
 export { parseRefs, refText } from '../lib/composer'
 export const label = (value: string) => Object.hasOwn(labels, value) ? labels[value] : value

@@ -32,7 +32,6 @@ export function TaskDocuments({ task, tasks, members, epoch, refresh, draft, arc
 }) {
   const [mode, setMode] = useState<'preview' | 'edit' | 'diff'>(draft ? 'edit' : 'preview')
   const [revision, setRevision] = useState('')
-  const [apptOpen, setApptOpen] = useState(false)
   const revisions = useList<Revision>(`/tasks/${segment(task.task_id)}/revisions`, epoch)
   const selected = revision || task.revision_id
   const source = useMarkdown(mode === 'preview' ? selected : '')
@@ -52,7 +51,6 @@ export function TaskDocuments({ task, tasks, members, epoch, refresh, draft, arc
         {mode === 'edit' ? '返回预览' : '编辑文档'}
       </button>}
       <div className="spacer" />
-      {task.task.appointment_revision_id && <button type="button" className="btn sm ghost" onClick={() => setApptOpen(true)}>固定任命</button>}
       <button type="button" className="btn sm ghost" disabled={source.data === undefined} onClick={() => {
         if (source.data !== undefined) saveDownload(new Blob([source.data], { type: 'text/plain;charset=utf-8' }), `${selected}.md`)
       }}>下载 .md</button>
@@ -79,10 +77,6 @@ export function TaskDocuments({ task, tasks, members, epoch, refresh, draft, arc
         tasks={tasks} epoch={epoch} refresh={refresh} onDiscard={() => { setMode('preview'); onDone() }}
         onPublish={() => { setRevision(''); setMode('preview'); onDone() }} />
     </div>}
-    {apptOpen && task.task.appointment_revision_id && <Dialog title="固定任命" onClose={() => setApptOpen(false)} drawer>
-      <code className="muted">{task.task.appointment_revision_id}</code>
-      <RevisionPreview id={task.task.appointment_revision_id} />
-    </Dialog>}
   </div>
 }
 
@@ -219,6 +213,22 @@ export function RunInspectorView({ id, epoch, refresh }: { id: string; epoch: nu
         </select></label>
       </Form>}
     </div>
+    {run.trace && <div className="drawer-sec">
+      <div className="line">
+        <b>CLI 指令与 Prompt</b>
+        <span className="pill gray mono">{[run.trace.harness, run.trace.model, run.trace.reasoning_effort].filter(Boolean).join(' · ')}</span>
+        {run.trace.git_commit_sha && <span className="pill ok mono">commit {run.trace.git_commit_sha}</span>}
+      </div>
+      {run.trace.command_argv?.length ? <pre className="tc-cmd mono">{run.trace.command_argv.join(' ')}</pre> : null}
+      {run.trace.prompt_text && <details>
+        <summary>下发 Prompt 原文</summary>
+        <pre className="logs mono">{run.trace.prompt_text}</pre>
+      </details>}
+      {run.trace.git_diff_stat && <details>
+        <summary>代码变更摘要</summary>
+        <pre className="tc-cmd mono">{run.trace.git_diff_stat}</pre>
+      </details>}
+    </div>}
     <RunLogs path={path} epoch={epoch} />
   </div>
 }
