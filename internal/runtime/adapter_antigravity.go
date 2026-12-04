@@ -13,7 +13,7 @@ import (
 
 type AntigravityAdapter struct{ adapter }
 
-func (a *AntigravityAdapter) Start(ctx context.Context, s domain.RunSpec, input io.Reader) (domain.ProcessHandle, error) {
+func BuildAntigravityArgs(s domain.RunSpec) []string {
 	args := []string{"--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands"}
 	if s.CLI.Model != "" {
 		args = append(args, "--model", s.CLI.Model)
@@ -29,6 +29,23 @@ func (a *AntigravityAdapter) Start(ctx context.Context, s domain.RunSpec, input 
 		mode = "plan"
 	}
 	args = append(args, "--mode", mode)
+	return args
+}
+
+func BuildCLIArgs(s domain.RunSpec) []string {
+	prefix := append([]string{}, s.CLI.Args...)
+	switch s.CLI.Harness {
+	case domain.HarnessCodex:
+		return append(append([]string{"codex"}, prefix...), BuildCodexArgs(s)...)
+	case domain.HarnessAntigravity:
+		return append(append([]string{"agy"}, prefix...), BuildAntigravityArgs(s)...)
+	default:
+		return prefix
+	}
+}
+
+func (a *AntigravityAdapter) Start(ctx context.Context, s domain.RunSpec, input io.Reader) (domain.ProcessHandle, error) {
+	args := BuildAntigravityArgs(s)
 
 	event := struct {
 		Event   string `json:"event"`

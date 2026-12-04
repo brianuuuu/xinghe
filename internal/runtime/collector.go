@@ -313,10 +313,6 @@ func CollectFinalResult(ctx context.Context, spec domain.RunSpec, draft RunDraft
 	if spec.DraftDir == "" || filepath.Clean(draft.RootDir) != filepath.Clean(spec.DraftDir) || filepath.Clean(draft.OutDir) != filepath.Join(filepath.Clean(draft.RootDir), "out") || filepath.Base(draft.RootDir) != string(spec.RunID) {
 		return result, invalidResult(fmt.Errorf("run draft root mismatch"))
 	}
-	cliOut.ResultJSON, err = readDraft(ctx, draft.OutDir, "result.json")
-	if err != nil {
-		return
-	}
 	var hashes []string
 	if err = tx.View(ctx, func(r store.ReadRepository) error {
 		var e error
@@ -326,6 +322,13 @@ func CollectFinalResult(ctx context.Context, spec domain.RunSpec, draft RunDraft
 		return
 	}
 	scrub := domain.KnownCredentialScrubber([]string{EnvCredentialValue(spec.CLI.CredentialRef)}, hashes)
+	cliOut.ResultJSON, err = readDraft(ctx, draft.OutDir, "result.json")
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return collectNativeResult(ctx, spec, draft, cliOut, workdirRoot, baseSnapshotHash, objects, tx, submitter, scrub)
+		}
+		return
+	}
 	if raw := string(cliOut.ResultJSON); scrub(raw) != raw {
 		return result, invalidResult(fmt.Errorf("result contains protected credentials"))
 	}
@@ -365,5 +368,14 @@ func CollectFinalResult(ctx context.Context, spec domain.RunSpec, draft RunDraft
 		c.PatchObjectHash = diff.PatchObjectHash
 		c.ObservedGitHead = w1.ObservedGitHead
 	}
-	return submitter.SubmitCandidate(ctx, c)
+	result, err = submitter.SubmitCandidate(ctx, c)
+	if err == nil {
+		gitSnap := CaptureGitDiff(ctx, workdirRoot)
+		diffPatch := gitSnap.Patch
+		if diffPatch == "" && c.PatchObjectHash != "" {
+			diffPatch = readPatchPreview(ctx, objects, c.PatchObjectHash)
+		}
+		updateRunTraceDelivery(ctx, tx, spec.RunID, gitSnap.Stat, scrub(RedactLog(diffPatch)), firstReportRevision(result))
+	}
+	return result, err
 }

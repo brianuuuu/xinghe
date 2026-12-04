@@ -71,7 +71,7 @@ func TestBootstrapIdempotent(t *testing.T) {
 		for _, check := range []struct{ q, w string }{
 			{"SELECT count(*) FROM projects", "1"}, {"SELECT count(*) FROM roles", "4"},
 			{"SELECT count(*) FROM revisions", "5"}, {"SELECT count(*) FROM changes", "5"},
-			{"SELECT count(*) FROM schema_migrations", "2"}, {"SELECT count(*) FROM outbox_cursors", "3"},
+			{"SELECT count(*) FROM schema_migrations", "3"}, {"SELECT count(*) FROM outbox_cursors", "3"},
 			{"SELECT count(*) FROM assistant_policies WHERE id=1 AND member_id IS NULL AND appointment_revision_id IS NULL AND level='L1' AND version=1", "1"},
 			{"SELECT count(*) FROM revisions WHERE rev_num=1", "5"},
 			{"SELECT count(*) FROM projects WHERE is_inbox=1 AND archived=0", "1"},
@@ -140,8 +140,8 @@ func TestSeedTemplatesAndMigrationBlueprint(t *testing.T) {
 		t.Fatal("migration differs from Appendix A.2/A.3")
 	}
 	b := bootTest(t, t.TempDir())
-	wantScalar(t, b.DB, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'", "27")
-	wantScalar(t, b.DB, "SELECT count(*) FROM sqlite_master WHERE type='index' AND sql IS NOT NULL", "14")
+	wantScalar(t, b.DB, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'", "29")
+	wantScalar(t, b.DB, "SELECT count(*) FROM sqlite_master WHERE type='index' AND sql IS NOT NULL", "15")
 	wantScalar(t, b.DB, "SELECT count(*) FROM sqlite_master WHERE type='trigger'", "14")
 	wantScalar(t, b.DB, "SELECT count(*) FROM pragma_foreign_key_check", "0")
 }
@@ -227,7 +227,7 @@ func TestBootstrapIntegrityFailures(t *testing.T) {
 		"UPDATE system_meta SET value='99' WHERE key='data_format_version'",
 		"UPDATE system_meta SET value='broken' WHERE key='data_format_version'",
 		"UPDATE system_meta SET value='9223372036854775807' WHERE key='service_generation'",
-		"INSERT INTO schema_migrations VALUES(3,'future','2026-01-01T00:00:00Z')",
+		"INSERT INTO schema_migrations VALUES(4,'future','2026-01-01T00:00:00Z')",
 	} {
 		t.Run(tamper, func(t *testing.T) {
 			dir := t.TempDir()

@@ -79,6 +79,9 @@ func createReviewTask(r store.TxRepository, cmd domain.CommandContext, req Creat
 	if !submittedState(source.Task.BusinessState) {
 		return deliveryError(domain.ErrInvalidTransition, "source task is not submitted")
 	}
+	if req.SubmissionID == "" {
+		req.SubmissionID = source.Task.ActiveSubmissionID
+	}
 	sub, err := activeSubmission(r, source.Task, req.SubmissionID)
 	if err != nil {
 		return err
@@ -92,6 +95,13 @@ func createReviewTask(r store.TxRepository, cmd domain.CommandContext, req Creat
 	}
 	if !a.Member.Enabled {
 		return invalid("reviewer is disabled")
+	}
+	if req.AppointmentRevisionID == "" {
+		revID, err := resolveMemberAppointment(r, cmd, req.ReviewerID)
+		if err != nil {
+			return err
+		}
+		req.AppointmentRevisionID = revID
 	}
 	appointment, err := fixedAppointment(r, req.ReviewerID, req.AppointmentRevisionID)
 	if err != nil {
@@ -140,16 +150,28 @@ func createReviewTask(r store.TxRepository, cmd domain.CommandContext, req Creat
 }
 
 func (s *Service) verifyReviewTarget(ctx context.Context, req CreateReviewTaskRequest) error {
-	if req.SubmissionID == "" || req.ReviewerID == "" || req.AppointmentRevisionID == "" {
-		return invalid("submission, reviewer and fixed appointment are required")
+	if req.ReviewerID == "" {
+		return invalid("reviewer is required")
 	}
 	closure := store.NewReferenceClosure()
 	err := s.transactions.View(ctx, func(r store.ReadRepository) error {
-		refs := []domain.FixedRef{{SubmissionID: req.SubmissionID}, {RevisionID: req.AppointmentRevisionID}}
+		subID := req.SubmissionID
+		if subID == "" && req.TaskID != "" {
+			if task, err := r.Task(req.TaskID); err == nil {
+				subID = task.ActiveSubmissionID
+			}
+		}
+		if subID == "" {
+			return invalid("submission is required")
+		}
+		refs := []domain.FixedRef{{SubmissionID: subID}}
+		if req.AppointmentRevisionID != "" {
+			refs = append(refs, domain.FixedRef{RevisionID: req.AppointmentRevisionID})
+		}
 		if err := closure.Collect(r, refs); err != nil {
 			return err
 		}
-		sub, err := r.Submission(req.SubmissionID)
+		sub, err := r.Submission(subID)
 		if err != nil {
 			return err
 		}

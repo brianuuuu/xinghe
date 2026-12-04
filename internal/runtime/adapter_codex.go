@@ -12,8 +12,8 @@ import (
 
 type CodexAdapter struct{ adapter }
 
-func (a *CodexAdapter) Start(ctx context.Context, s domain.RunSpec, input io.Reader) (domain.ProcessHandle, error) {
-	args := []string{"exec", "--ephemeral", "--skip-git-repo-check"}
+func BuildCodexArgs(s domain.RunSpec) []string {
+	args := []string{"exec", "--ephemeral", "--skip-git-repo-check", "--json"}
 	if s.CLI.Model != "" {
 		args = append(args, "-m", s.CLI.Model)
 	}
@@ -30,9 +30,15 @@ func (a *CodexAdapter) Start(ctx context.Context, s domain.RunSpec, input io.Rea
 	if s.ReadOnly {
 		args = append(args, "-s", "read-only")
 	}
-	if s.Purpose == domain.RunPurposeDraft {
+	if s.Purpose == domain.RunPurposeDraft && s.DraftDir != "" {
 		args = append(args, "--output-last-message", filepath.Join(s.DraftDir, "out", "draft.json"))
+	} else if s.DraftDir != "" {
+		args = append(args, "--output-last-message", filepath.Join(s.DraftDir, "out", "last_message.md"))
 	}
 	args = append(args, "-")
-	return a.start(ctx, s, input, args)
+	return args
+}
+
+func (a *CodexAdapter) Start(ctx context.Context, s domain.RunSpec, input io.Reader) (domain.ProcessHandle, error) {
+	return a.start(ctx, s, input, BuildCodexArgs(s))
 }

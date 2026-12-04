@@ -17,16 +17,20 @@ import (
 
 // Service orchestrates formal changes. No filesystem or object I/O occurs in a
 // transaction callback; the caller supplies the authenticated command context.
+type LocalCommitter func(ctx context.Context, workdir, message string) (string, error)
+
 type Service struct {
 	transactions store.TxStore
 	objects      store.ObjectStore
 	dataDir      string
 	stopper      RunStopper
+	committer    LocalCommitter
 }
 
 type Option func(*Service)
 
-func WithDataDir(dir string) Option { return func(s *Service) { s.dataDir = dir } }
+func WithDataDir(dir string) Option               { return func(s *Service) { s.dataDir = dir } }
+func WithLocalCommitter(fn LocalCommitter) Option { return func(s *Service) { s.committer = fn } }
 func NewService(tx store.TxStore, objects store.ObjectStore, options ...Option) *Service {
 	s := &Service{transactions: tx, objects: objects}
 	if provider, ok := tx.(interface{ DataDir() string }); ok {

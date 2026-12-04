@@ -16,7 +16,10 @@ import (
 func (s *Server) runs(w http.ResponseWriter, r *http.Request, a store.AdminSession, p []string) {
 	var run domain.Run
 	var lease *domain.Lease
+	var trace *domain.RunTrace
+	var harness domain.Harness
 	logs := len(p) == 3 && p[2] == "logs" && r.Method == http.MethodGet
+	streamView := len(p) == 3 && p[2] == "stream" && r.Method == http.MethodGet
 	var scrub func(string) string
 	e := s.view(r, func(repo store.ReadRepository) error {
 		var e error
@@ -24,7 +27,8 @@ func (s *Server) runs(w http.ResponseWriter, r *http.Request, a store.AdminSessi
 		if e != nil {
 			return e
 		}
-		if logs {
+		trace, _ = repo.RunTrace(run.ID)
+		if logs || streamView {
 			hashes, err := repo.AdminCredentialHashes()
 			if err != nil {
 				return err
@@ -33,6 +37,7 @@ func (s *Server) runs(w http.ResponseWriter, r *http.Request, a store.AdminSessi
 			if err != nil {
 				return err
 			}
+			harness = authority.Member.Harness
 			scrub = domain.KnownCredentialScrubber([]string{runtime.EnvCredentialValue(authority.Member.CLIConfig.CredentialRef)}, hashes)
 			return nil
 		}
@@ -53,11 +58,33 @@ func (s *Server) runs(w http.ResponseWriter, r *http.Request, a store.AdminSessi
 		v := wire(run).(map[string]any)
 		delete(v, "authorization_key")
 		v["lease"] = wire(lease)
+		v["trace"] = wire(trace)
 		v["errors"] = []domain.ErrorCode{}
 		if run.LastErrorCode != "" {
 			v["errors"] = []domain.ErrorCode{run.LastErrorCode}
 		}
 		s.respond(w, r, 200, v, nil)
+		return
+	}
+	if streamView {
+		stdout, errOut := runtime.ReadRunLog(r.Context(), s.cfg.DataDir, run.ID, "stdout")
+		if errOut != nil && !os.IsNotExist(errOut) {
+			s.respond(w, r, 0, nil, failure(domain.ErrForbidden))
+			return
+		}
+		stderr, errErr := runtime.ReadRunLog(r.Context(), s.cfg.DataDir, run.ID, "stderr")
+		if errErr != nil && !os.IsNotExist(errErr) {
+			s.respond(w, r, 0, nil, failure(domain.ErrForbidden))
+			return
+		}
+		entries := runtime.ParseStreamLogs(harness, stdout, stderr, scrub)
+		s.respond(w, r, 200, map[string]any{
+			"run_id":  run.ID,
+			"state":   run.State,
+			"harness": harness,
+			"entries": entries,
+			"trace":   wire(trace),
+		}, nil)
 		return
 	}
 	if len(p) == 3 && p[2] == "stop" && r.Method == "POST" {

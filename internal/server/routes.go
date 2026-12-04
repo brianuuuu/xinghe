@@ -116,6 +116,9 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request, a store.AdminSess
 	if s.harnessRoute(w, r, parts) {
 		return
 	}
+	if s.chatWorkflowRoute(w, r, a, parts) {
+		return
+	}
 	if s.assistantQuotaRoute(w, r, a, parts) {
 		return
 	}

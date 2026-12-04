@@ -2,6 +2,7 @@ package member
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/brianuuuu/xinghe/internal/domain"
 )
@@ -66,6 +67,12 @@ func ValidateNewMember(m domain.Member) error {
 		if strings.HasPrefix(arg, "-m") || strings.HasPrefix(arg, "-c") || strings.HasPrefix(arg, "--model") || strings.HasPrefix(arg, "--effort") || strings.HasPrefix(arg, "--config") || strings.HasPrefix(arg, "--profile") || arg == "-p" {
 			return fail(domain.ErrInvalidRequest, "model or configuration overrides are forbidden")
 		}
+	}
+	if strings.ContainsAny(c.RoleTitle, "\x00\r\n") || utf8.RuneCountInString(c.RoleTitle) > 120 {
+		return fail(domain.ErrInvalidRequest, "invalid role title")
+	}
+	if !utf8.ValidString(c.RolePrompt) || strings.ContainsRune(c.RolePrompt, '\x00') || len(c.RolePrompt) > 16384 {
+		return fail(domain.ErrInvalidRequest, "invalid role prompt")
 	}
 	return nil
 }

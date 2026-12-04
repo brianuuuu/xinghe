@@ -41,8 +41,15 @@ func (s *Service) AssignTask(ctx context.Context, cmd domain.CommandContext, req
 	return result, s.auditRouting(ctx, cmd.PrincipalID, string(req.TaskID), "", e, false)
 }
 func assignTask(r store.TxRepository, cmd domain.CommandContext, req AssignTaskRequest, cid domain.ChangeID, appendChange bool) error {
-	if req.TaskID == "" || req.MemberID == "" || req.AppointmentRevisionID == "" {
-		return invalid("task, member and fixed appointment revision required")
+	if req.TaskID == "" || req.MemberID == "" {
+		return invalid("task and member required")
+	}
+	if req.AppointmentRevisionID == "" {
+		revID, err := resolveMemberAppointment(r, cmd, req.MemberID)
+		if err != nil {
+			return err
+		}
+		req.AppointmentRevisionID = revID
 	}
 	a, e := r.Authority(domain.AuthorityQuery{TaskID: req.TaskID})
 	if e != nil {

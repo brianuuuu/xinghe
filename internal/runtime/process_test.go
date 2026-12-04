@@ -235,9 +235,12 @@ func TestAdapters(t *testing.T) {
 					}
 					var want []string
 					if harness == domain.HarnessCodex {
-						want = []string{"exec", "--ephemeral", "--skip-git-repo-check", "-m", config.Model, "-C", dir}
+						want = []string{"exec", "--ephemeral", "--skip-git-repo-check", "--json", "-m", config.Model, "-C", dir}
 						if ro {
 							want = append(want, "-s", "read-only")
+						}
+						if s.DraftDir != "" {
+							want = append(want, "--output-last-message", filepath.Join(s.DraftDir, "out", "last_message.md"))
 						}
 						want = append(want, "-")
 						if got.Input != prompt {

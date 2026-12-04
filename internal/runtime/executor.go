@@ -26,6 +26,7 @@ type RunExecutor struct {
 	ContextBudget          domain.ContextPackBudget
 	ContextForbiddenValues []string
 	OnHelpBlock            func(context.Context, domain.RunEvent) error
+	OnRunFinished          func(context.Context, domain.RunID)
 	mu                     sync.Mutex
 	workers                sync.WaitGroup
 	closed                 bool
@@ -222,15 +223,67 @@ func (x *RunExecutor) Launch(ctx context.Context, run domain.Run) (handle domain
 		err = e
 		return
 	}
-	prompt := fmt.Sprintf("Read %q, %q and %q. Follow the trusted instructions and use the manifest to locate fixed input files.\n",
-		filepath.ToSlash(filepath.Join(paths.InDir, "instructions.md")), filepath.ToSlash(filepath.Join(paths.InDir, "protocol.json")), filepath.ToSlash(filepath.Join(paths.InDir, "context_manifest.json")))
+	var prompt string
+	var triggerMsgID domain.MessageID
+	var credHashes []string
 	if draft {
 		prompt = draftPrompt(paths)
+	} else {
+		var pc PromptContext
+		_ = x.Transactions.View(ctx, func(r store.ReadRepository) error {
+			pc = BuildPromptContext(r, run, task, member, root, paths)
+			credHashes, _ = r.AdminCredentialHashes()
+			for i := len(pc.Messages) - 1; i >= 0; i-- {
+				if pc.Messages[i].RunID == run.ID || pc.Messages[i].SenderType == domain.SenderTypeAdmin {
+					triggerMsgID = pc.Messages[i].ID
+					break
+				}
+			}
+			return nil
+		})
+		prompt = GeneratePrompt(pc)
 	}
-	if review {
-		prompt += fmt.Sprintf("Read %q for the frozen manifest, read-only review copy, writable test copy and optional diff. Run tests only in the test copy when present, and put evidence for delivery in out/.\n",
-			filepath.ToSlash(filepath.Join(paths.InDir, "review_copies.json")))
+	scrub := domain.KnownCredentialScrubber(append([]string{EnvCredentialValue(member.CLIConfig.CredentialRef)}, x.ContextForbiddenValues...), credHashes)
+	argv := BuildCLIArgs(spec)
+	cleanArgv := make([]string, len(argv))
+	for i, arg := range argv {
+		cleanArgv[i] = RedactLog(scrub(arg))
 	}
+	cleanPrompt := RedactLog(scrub(prompt))
+	// Persist 要素 ② (generated CLI command & prompt) before starting the CLI process.
+	_, _ = x.Transactions.Transact(ctx, domain.CommandContext{}, func(r store.TxRepository) error {
+		now := time.Now().UTC()
+		if err := r.SaveRunTrace(domain.RunTrace{
+			RunID:            run.ID,
+			TaskID:           run.TaskID,
+			TriggerMessageID: triggerMsgID,
+			MemberID:         member.ID,
+			Harness:          member.Harness,
+			Model:            member.Model,
+			ReasoningEffort:  member.CLIConfig.ReasoningEffort,
+			RoleTitle:        member.CLIConfig.RoleTitle,
+			RolePrompt:       member.CLIConfig.RolePrompt,
+			CommandArgv:      cleanArgv,
+			PromptText:       cleanPrompt,
+			Workdir:          root,
+			CreatedAt:        now,
+			UpdatedAt:        now,
+		}); err != nil {
+			return err
+		}
+		if run.TaskID != "" {
+			_ = r.AppendOutbox(domain.OutboxEvent{
+				CauseID:       fmt.Sprintf("trace/%s/started", run.ID),
+				Topic:         domain.OutboxTopicSSEBroadcast,
+				EventType:     "run.started",
+				AggregateType: "task",
+				AggregateID:   string(run.TaskID),
+				Payload:       domain.OutboxPayload{RunID: run.ID, ServiceGeneration: run.ServiceGeneration},
+				CreatedAt:     now,
+			})
+		}
+		return nil
+	})
 	handle, err = adapter.Start(ctx, spec, strings.NewReader(prompt))
 	if err != nil {
 		return
@@ -282,6 +335,37 @@ func (x *RunExecutor) collect(ctx context.Context, spec domain.RunSpec, paths Ru
 	next := int64(1)
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
+	streamPulse := time.NewTicker(650 * time.Millisecond)
+	defer streamPulse.Stop()
+	var lastLogSize int64
+	streamSeq := int64(0)
+	emitStreamPulse := func() {
+		if spec.LogDir == "" || spec.Fence.TaskID == "" {
+			return
+		}
+		var total int64
+		for _, name := range []string{"stdout.log", "stderr.log"} {
+			if st, err := os.Stat(filepath.Join(spec.LogDir, name)); err == nil {
+				total += st.Size()
+			}
+		}
+		if total <= lastLogSize {
+			return
+		}
+		lastLogSize = total
+		streamSeq++
+		_, _ = x.Transactions.Transact(context.WithoutCancel(ctx), domain.CommandContext{}, func(r store.TxRepository) error {
+			return r.AppendOutbox(domain.OutboxEvent{
+				CauseID:       fmt.Sprintf("stream/%s/%d", spec.RunID, streamSeq),
+				Topic:         domain.OutboxTopicSSEBroadcast,
+				EventType:     "run.stream",
+				AggregateType: "task",
+				AggregateID:   string(spec.Fence.TaskID),
+				Payload:       domain.OutboxPayload{RunID: spec.RunID, Revision: streamSeq, ServiceGeneration: spec.Fence.ServiceGeneration},
+				CreatedAt:     time.Now().UTC(),
+			})
+		})
+	}
 	help := false
 	events := func() error {
 		if help {
@@ -298,6 +382,8 @@ func (x *RunExecutor) collect(ctx context.Context, spec domain.RunSpec, paths Ru
 	}
 	for {
 		select {
+		case <-streamPulse.C:
+			emitStreamPulse()
 		case <-ticker.C:
 			if e := events(); e != nil {
 				stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -357,6 +443,9 @@ func (x *RunExecutor) collect(ctx context.Context, spec domain.RunSpec, paths Ru
 			_, e := CollectFinalResult(ctx, spec, paths, v.out, spec.Workdir, base, x.Objects, x.Transactions, x.Submitter)
 			if e != nil && spec.Purpose == domain.RunPurposeReview && v.out.Stop.ConfirmedStopped {
 				_ = x.finishReviewRun(context.WithoutCancel(ctx), spec, nil, v.out.Stop, e)
+			}
+			if e == nil && x.OnRunFinished != nil {
+				go x.OnRunFinished(context.WithoutCancel(ctx), spec.RunID)
 			}
 			return
 		}

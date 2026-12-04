@@ -34,6 +34,9 @@ type ReadRepository interface {
 	ReservedQuota(domain.QuotaPoolID) (float64, error)
 	UsageByCause(string) (*domain.UsageRecord, error)
 	CountDecisions(domain.ProjectID, domain.TaskID, domain.AssistantDraftStatus) (int, error)
+	RunTrace(domain.RunID) (*domain.RunTrace, error)
+	ListRunTracesByTask(domain.TaskID) ([]domain.RunTrace, error)
+	TaskWorkflow(domain.TaskID) (*domain.TaskWorkflow, error)
 }
 type TxRepository interface {
 	ReadRepository
@@ -45,6 +48,8 @@ type TxRepository interface {
 	ApplyRuntime(domain.RuntimeMutation) error
 	AppendChange(domain.Change) error
 	AppendOutbox(domain.OutboxEvent) error
+	SaveRunTrace(domain.RunTrace) error
+	SaveTaskWorkflow(domain.TaskWorkflow) error
 	SetInquirySummary(domain.InquirySummary)
 	SetDecisionResult(domain.AssistantDraft, domain.ErrorCode)
 	SetAssistantPolicyResult(domain.AssistantPolicy, int)

@@ -92,6 +92,10 @@ func scopeAllows(p string, scope []string, insensitive bool) bool {
 }
 
 func CompareSnapshots(ctx context.Context, w0Hash, w1Hash string, objects store.ObjectStore, fileScope []string, caseInsensitive bool) (SnapshotDiff, error) {
+	return compareSnapshots(ctx, w0Hash, w1Hash, objects, fileScope, caseInsensitive, false)
+}
+
+func compareSnapshots(ctx context.Context, w0Hash, w1Hash string, objects store.ObjectStore, fileScope []string, caseInsensitive bool, allowEmptyScope bool) (SnapshotDiff, error) {
 	out := SnapshotDiff{BaseSnapshotHash: w0Hash, ResultSnapshotHash: w1Hash, Changes: []SnapshotChange{}, Violations: []ScopeViolation{}}
 	for _, rule := range fileScope {
 		if err := domain.ValidateFileScopePattern(rule); err != nil {
@@ -168,10 +172,12 @@ func CompareSnapshots(ctx context.Context, w0Hash, w1Hash string, objects store.
 		}
 	}
 	sort.Slice(out.Changes, func(i, j int) bool { return changePath(out.Changes[i]) < changePath(out.Changes[j]) })
-	for _, c := range out.Changes {
-		for _, p := range []string{c.OldPath, c.NewPath} {
-			if p != "" && !scopeAllows(p, fileScope, caseInsensitive) {
-				addViolation(&out, p, "outside file_scope")
+	if !allowEmptyScope || len(fileScope) > 0 {
+		for _, c := range out.Changes {
+			for _, p := range []string{c.OldPath, c.NewPath} {
+				if p != "" && !scopeAllows(p, fileScope, caseInsensitive) {
+					addViolation(&out, p, "outside file_scope")
+				}
 			}
 		}
 	}

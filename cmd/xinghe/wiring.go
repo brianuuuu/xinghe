@@ -36,11 +36,12 @@ func assemble(boot *store.BootstrapResult, objects store.ObjectStore, dir string
 	pm := runtime.NewProcessManager()
 	harnesses := runtime.NewHarnessMonitor(pm)
 	executor := runtime.NewRunExecutor(boot.DB, objects, pm, dir)
-	flow := docflow.NewService(boot.DB, objects, docflow.WithDataDir(dir), docflow.WithRunStopper(executor))
+	flow := docflow.NewService(boot.DB, objects, docflow.WithDataDir(dir), docflow.WithRunStopper(executor), docflow.WithLocalCommitter(runtime.SafeLocalGitCommit))
 	executor.Submitter = flow
 	executor.DraftSubmitter = flow
 	executor.ContextBuilder = flow
 	executor.OnHelpBlock = flow.RecordHelpBlock
+	executor.OnRunFinished = flow.AdvanceWorkflowOnRunFinished
 	return &application{flow: flow, executor: executor, processes: pm, harnesses: harnesses, exports: exports, exporter: exporter, scheduler: runtime.NewWakeupScheduler(boot.DB, boot.DB, executor, boot.ServiceGeneration)}, nil
 }
 func (a *application) loop(ctx context.Context, name string, step func(context.Context) error) {

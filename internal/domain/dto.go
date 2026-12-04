@@ -195,6 +195,9 @@ type CLIConfig struct {
 	Model           string
 	ReasoningEffort string
 	CredentialRef   string
+	RoleTitle       string
+	RolePrompt      string
+	IsOrchestrator  bool
 }
 type ReasoningEffortOption struct {
 	Effort      string
@@ -235,6 +238,60 @@ type HarnessSnapshot struct {
 	ModelsError  string
 	Quota        HarnessQuota
 	SyncedAt     *time.Time
+}
+
+type FlowMode string
+
+const (
+	FlowModeStep       FlowMode = "step"
+	FlowModeAuto       FlowMode = "auto"
+	FlowModeAutoCommit FlowMode = "auto_commit"
+)
+
+func (m FlowMode) Valid() bool {
+	return m == FlowModeStep || m == FlowModeAuto || m == FlowModeAutoCommit
+}
+
+type RunTrace struct {
+	RunID            RunID
+	TaskID           TaskID
+	TriggerMessageID MessageID
+	MemberID         MemberID
+	Harness          Harness
+	Model            string
+	ReasoningEffort  string
+	RoleTitle        string
+	RolePrompt       string
+	CommandArgv      []string
+	PromptText       string
+	Workdir          string
+	GitDiffStat      string
+	GitDiffPatch     string
+	GitCommitSHA     string
+	ReportRevisionID RevisionID
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+type TaskWorkflow struct {
+	TaskID               TaskID
+	FlowMode             FlowMode
+	OrchestratorMemberID MemberID
+	WorkerMemberID       MemberID
+	ReviewerMemberID     MemberID
+	MaxRevisions         int
+	RevisionCount        int
+	CurrentPhase         string
+	StatusNote           string
+	UpdatedAt            time.Time
+}
+
+type StreamEntry struct {
+	Seq    int    `json:"seq"`
+	Stream string `json:"stream"`
+	Kind   string `json:"kind"`
+	Title  string `json:"title"`
+	Detail string `json:"detail,omitempty"`
 }
 type CLICapabilities struct {
 	Harness          Harness

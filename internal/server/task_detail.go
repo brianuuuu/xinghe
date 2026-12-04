@@ -23,6 +23,9 @@ func (s *Server) taskDetail(w http.ResponseWriter, r *http.Request, id domain.Ta
 		data = taskDTO(t).(map[string]any)
 		data["task"] = wire(t)
 		data["revision"] = wire(v)
+		if wf, _ := repo.TaskWorkflow(id); wf != nil {
+			data["workflow"] = wire(wf)
+		}
 		children, e := repo.List(domain.ListQuery{Kind: domain.ListTasks, ParentTaskID: id, Limit: 200})
 		if e != nil {
 			return e
